@@ -287,7 +287,7 @@ export function MarketView({ address }: { address: string }) {
           <p className="pm-kicker">Resolución</p>
           <p>{face.rule}</p>
           <p className="pm-note">Fuente: {face.source}</p>
-          <p className="pm-note">El administrador solo puede marcar el resultado después de que esa fuente lo haya publicado.</p>
+          <p className="pm-note">Sin oráculo. El programa no lee esa fuente. La wallet administradora marca el resultado a mano, una sola vez, después del cierre.</p>
         </section>
 
         <div className="pm-grid">
