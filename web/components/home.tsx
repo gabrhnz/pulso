@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Shell, useBoard, type BoardCategory } from "@/components/shell";
 import { useWire, Wire, type WireItem } from "@/components/wire";
+import { faceFor, saveFace, type MarketCategory } from "@/lib/catalog";
 import { readDesk } from "@/lib/desk";
 import { closesIn, shortKey } from "@/lib/format";
 import {
@@ -23,11 +24,7 @@ import {
   type ProposalAccount,
 } from "@/lib/pulso";
 
-const KEYWORDS: Record<Exclude<BoardCategory, "Tendencia">, string[]> = {
-  Cripto: ["bitcoin", "btc", "ethereum", "eth", "solana", "sol", "cripto", "crypto", "token", "usdc", "usdt", "doge"],
-  Deportes: ["deporte", "futbol", "partido", "gol", "nba", "nfl", "mundial", "tenis", "liga", "copa", "olimpi"],
-  Política: ["politic", "eleccion", "presidente", "gobierno", "congreso", "voto", "senado", "candidato", "referendum"],
-};
+
 
 type Row = {
   market: MarketAccount;
@@ -57,6 +54,11 @@ function Board() {
   const [proposals, setProposals] = useState<ProposalAccount[]>([]);
   const [samples, setSamples] = useState<Record<string, number[]>>({});
   const [question, setQuestion] = useState("");
+  const [yesName, setYesName] = useState("");
+  const [noName, setNoName] = useState("");
+  const [topic, setTopic] = useState<MarketCategory>("Deportes");
+  const [rule, setRule] = useState("");
+  const [source, setSource] = useState("");
   const [minutes, setMinutes] = useState(120);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState(false);
@@ -129,7 +131,8 @@ function Board() {
     return openRows.filter((row) => {
       const hay = fold(row.market.question);
       if (needle && !hay.includes(needle)) return false;
-      return matchesCategory(hay, category);
+      if (category !== "Tendencia" && faceFor(row.market.question).category !== category) return false;
+      return true;
     });
   }, [openRows, query, category]);
 
@@ -159,13 +162,26 @@ function Board() {
       setError("La pregunta tiene que medir entre 8 y 140 bytes.");
       return;
     }
+    if (yesName.trim().length < 2 || noName.trim().length < 2) {
+      setError("Cada opción necesita un nombre.");
+      return;
+    }
+    if (rule.trim().length < 12 || source.trim().length < 3) {
+      setError("Escribe la regla y la fuente con la que se resuelve.");
+      return;
+    }
     setPending(true);
     setError("");
     try {
       const closeUnix = Math.floor(Date.now() / 1000) + minutes * 60;
       if (desk) await sendKeypair(desk, proposeIx(desk.publicKey, question, closeUnix));
       else await sendIx(wallet, proposeIx(wallet.publicKey!, question, closeUnix));
+      saveFace(question, { category: topic, yes: yesName, no: noName, rule, source });
       setQuestion("");
+      setYesName("");
+      setNoName("");
+      setRule("");
+      setSource("");
       await refresh();
     } catch (err) {
       if (quietFailure(err)) {
@@ -222,7 +238,7 @@ function Board() {
           ) : null}
           {rest.length > 0 ? (
             <>
-              <p className="section-title">Más mercados</p>
+              <p className="section-title">{category === "Tendencia" ? "Más mercados" : category}</p>
               <div className="market-grid">
                 {rest.map((row) => (
                   <MarketCard key={row.market.address} row={row} />
@@ -243,6 +259,32 @@ function Board() {
               <label>
                 Pregunta
                 <input value={question} onChange={(event) => setQuestion(event.target.value)} required />
+              </label>
+              <div className="propose-row">
+                <label>
+                  Opción sí
+                  <input value={yesName} onChange={(event) => setYesName(event.target.value)} placeholder="Falcons" required />
+                </label>
+                <label>
+                  Opción no
+                  <input value={noName} onChange={(event) => setNoName(event.target.value)} placeholder="Vikings" required />
+                </label>
+              </div>
+              <label>
+                Categoría
+                <select value={topic} onChange={(event) => setTopic(event.target.value as MarketCategory)}>
+                  <option>Deportes</option>
+                  <option>Cripto</option>
+                  <option>Política</option>
+                </select>
+              </label>
+              <label>
+                Regla de resolución
+                <input value={rule} onChange={(event) => setRule(event.target.value)} placeholder="Sí si el marcador oficial da ganador a…" required />
+              </label>
+              <label>
+                Fuente
+                <input value={source} onChange={(event) => setSource(event.target.value)} placeholder="NFL.com" required />
               </label>
               <div className="propose-row">
                 <label>
@@ -290,14 +332,18 @@ function Board() {
 
 function Featured({ row, samples }: { row: Row; samples: number[] }) {
   const { yes, no } = outcomePrices(row.bid, row.ask);
+  const face = faceFor(row.market.question);
   const href = `/market/${row.market.address}`;
   const series = samples.length > 0 ? samples : [row.bid];
   return (
     <article className="featured">
-      <p className="kicker">Más activo</p>
+      <p className="kicker">{face.category} · más activo</p>
+      <div className="title-row">
+        <img className="cover cover-lg" src={face.image} alt="" />
       <h1>
         <Link href={href}>{row.market.question}</Link>
       </h1>
+      </div>
       <p className="note">
         {closesIn(row.market.closeUnix)} · {row.size.toLocaleString("es")} en libro
         {row.bid && row.ask ? ` · libro ${row.bid}¢ / ${row.ask}¢` : ""}
@@ -305,17 +351,17 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
       <div className="featured-chart">
         <div className="featured-price">
           <strong>{centsLabel(yes)}</strong>
-          <span>Sí</span>
+          <span>{face.yes}</span>
         </div>
         <Spark samples={series} />
       </div>
       <div className="trade-buttons">
         <Link className="yes-btn" href={href}>
-          <span>Sí</span>
+          <span>{face.yes}</span>
           <strong>{centsLabel(yes)}</strong>
         </Link>
         <Link className="no-btn" href={href}>
-          <span>No</span>
+          <span>{face.no}</span>
           <strong>{centsLabel(no)}</strong>
         </Link>
       </div>
@@ -325,13 +371,17 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
 
 function MarketCard({ row }: { row: Row }) {
   const { yes, no } = outcomePrices(row.bid, row.ask);
+  const face = faceFor(row.market.question);
   return (
     <Link className="market-card" href={`/market/${row.market.address}`}>
-      <h2>{row.market.question}</h2>
+      <div className="title-row">
+        <img className="cover" src={face.image} alt="" />
+        <h2>{row.market.question}</h2>
+      </div>
       <p className="note">{closesIn(row.market.closeUnix)} · {row.size.toLocaleString("es")} en libro</p>
       <div className="quote-row">
-        <span className="quote yes"><span>Sí</span><b>{centsLabel(yes)}</b></span>
-        <span className="quote no"><span>No</span><b>{centsLabel(no)}</b></span>
+        <span className="quote yes"><span>{face.yes}</span><b>{centsLabel(yes)}</b></span>
+        <span className="quote no"><span>{face.no}</span><b>{centsLabel(no)}</b></span>
       </div>
     </Link>
   );
@@ -418,16 +468,6 @@ function centsLabel(value: number | null): string {
 
 function fold(value: string): string {
   return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-}
-
-function matchesCategory(hay: string, category: BoardCategory): boolean {
-  if (category === "Tendencia") return true;
-  return KEYWORDS[category].some((word) => hasWord(hay, word));
-}
-
-function hasWord(hay: string, word: string): boolean {
-  if (word.length <= 4) return new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`).test(hay);
-  return hay.includes(word);
 }
 
 function clip(question: string): string {

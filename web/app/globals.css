@@ -246,6 +246,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 16px;
 }
 .market-card:hover { border-color: #3d4a60; }
+.title-row { display: flex; gap: 12px; align-items: center; }
+.cover {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  object-fit: cover;
+  flex: none;
+  background: #10141b;
+}
+.cover-lg { width: 64px; height: 64px; }
 .market-card h2 {
   margin: 0;
   font-size: 16px;

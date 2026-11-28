@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
+import { faceFor } from "@/lib/catalog";
 import { readDesk } from "@/lib/desk";
 import { closesIn, outcomeLabel, shortKey, sol } from "@/lib/format";
 import {
@@ -221,7 +222,8 @@ export function MarketView({ address }: { address: string }) {
   const age = updatedAt === null ? null : Math.max(0, Math.round((now - updatedAt) / 1000));
   const yesShares = position?.yesShares ?? 0n;
   const noShares = position?.noShares ?? 0n;
-  const ticketSide = side === SIDE_YES ? "sí" : "no";
+  const face = faceFor(market.question);
+  const ticketSide = side === SIDE_YES ? face.yes : face.no;
   const priceOk = Number.isFinite(price) && price >= 1 && price <= 99;
   const sizeOk = Number.isFinite(shares) && shares >= 1;
 
@@ -230,7 +232,10 @@ export function MarketView({ address }: { address: string }) {
       <div className="pm">
         <Link className="pm-back" href="/">Mercados</Link>
         <header className="pm-head">
-          <h1 className="pm-title">{market.question}</h1>
+          <div className="pm-title-row">
+            <img className="pm-cover" src={face.image} alt="" />
+            <h1 className="pm-title">{market.question}</h1>
+          </div>
           <p className="pm-meta">
             <span className="pm-dot" aria-hidden="true" />
             <span>{outcomeLabel(market.outcome)}</span>
@@ -253,7 +258,7 @@ export function MarketView({ address }: { address: string }) {
             onClick={() => setSide(SIDE_YES)}
             type="button"
           >
-            <span>Sí</span>
+            <span>{face.yes}</span>
             <b>{centsLabel(yesBid)}</b>
           </button>
           <button
@@ -262,10 +267,17 @@ export function MarketView({ address }: { address: string }) {
             onClick={() => setSide(SIDE_NO)}
             type="button"
           >
-            <span>No</span>
+            <span>{face.no}</span>
             <b>{centsLabel(noBid)}</b>
           </button>
         </div>
+
+        <section className="pm-rule">
+          <p className="pm-kicker">Resolución</p>
+          <p>{face.rule}</p>
+          <p className="pm-note">Fuente: {face.source}</p>
+          <p className="pm-note">El administrador solo puede marcar el resultado después de que esa fuente lo haya publicado.</p>
+        </section>
 
         <div className="pm-grid">
           <section className="pm-book" aria-label="Libro en vivo">
