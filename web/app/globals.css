@@ -302,6 +302,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .featured-price span, .spark figcaption, .note { color: var(--muted); font-size: 13px; }
 .spark { margin: 0; min-width: 0; }
 .spark svg { display: block; width: 100%; height: 120px; }
+.market-card .spark svg { height: 64px; }
+.market-card .spark figcaption { display: none; }
 .spark figcaption { margin: 4px 0 0; }
 .trade-buttons, .quote-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .trade-buttons { margin-top: 14px; }

@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
+import { DepthChart, PriceChart } from "@/components/book-chart";
 import { faceFor } from "@/lib/catalog";
+import { bookMid, pushTape, readTape } from "@/lib/tape";
 import { readDesk } from "@/lib/desk";
 import { closesIn, outcomeLabel, shortKey, sol } from "@/lib/format";
 import {
@@ -94,6 +96,7 @@ export function MarketView({ address }: { address: string }) {
   const [pending, setPending] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [flash, setFlash] = useState<Set<string>>(new Set());
+  const [tape, setTape] = useState<number[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
   async function refreshAccount() {
@@ -150,6 +153,9 @@ export function MarketView({ address }: { address: string }) {
           if (!next.some((order) => order.address === key)) changed.add(key);
         }
         previous = new Map(next.map((order) => [order.address, `${order.priceCents}:${order.sharesRemaining}`]));
+        const mid = bookMid(next);
+        if (mid !== null) setTape(pushTape(address, mid));
+        else setTape(readTape(address));
         setOrders(next);
         setUpdatedAt(Date.now());
         setBanner((prev) => (prev === SLOW ? "" : prev));
@@ -272,6 +278,11 @@ export function MarketView({ address }: { address: string }) {
           </button>
         </div>
 
+        <section className="pm-chart">
+          <PriceChart samples={tape} label="Precio medio entre la mejor compra y la mejor venta" />
+          <DepthChart orders={orders ?? []} side={side} />
+        </section>
+
         <section className="pm-rule">
           <p className="pm-kicker">Resolución</p>
           <p>{face.rule}</p>
@@ -341,13 +352,7 @@ export function MarketView({ address }: { address: string }) {
           </section>
 
           <aside className="pm-ticket">
-            <div className="pm-ticket-top">
-              <h2>{isBid ? "Comprar" : "Vender"} {ticketSide}</h2>
-            </div>
-            <div className="pm-seg" role="group" aria-label="Compra o venta">
-              <button className={isBid ? "is-on yes" : ""} onClick={() => setIsBid(true)} type="button">Comprar</button>
-              <button className={!isBid ? "is-on no" : ""} onClick={() => setIsBid(false)} type="button">Vender</button>
-            </div>
+            <h2>{isBid ? "Comprar" : "Vender"} {ticketSide}</h2>
             {open ? (
               <>
                 <label>
@@ -376,32 +381,30 @@ export function MarketView({ address }: { address: string }) {
                     ? `Bloquea ${sol(quoteLamports(BigInt(sizeOk ? Math.floor(shares) : 0), priceOk ? Math.floor(price) : 0))} SOL.`
                     : "Vender usa contratos que ya tienes."}
                 </p>
-                <div className="pm-actions">
-                  <button
-                    className={isBid ? "pm-btn pm-btn-yes" : "pm-btn pm-btn-no"}
-                    disabled={pending || !trader || !priceOk || !sizeOk}
-                    onClick={() => trader && buildIx(() => placeOrderIx({
-                      owner: trader,
-                      market: key,
-                      orderId: market.nextOrderId,
-                      side,
-                      isBid,
-                      priceCents: Math.floor(price),
-                      shares: BigInt(Math.floor(shares)),
-                    }))}
-                    type="button"
-                  >
-                    {pending ? "Firmando…" : "Poner en el libro"}
+                <button
+                  className={isBid ? "pm-btn pm-btn-yes" : "pm-btn pm-btn-no"}
+                  disabled={pending || !trader || !priceOk || !sizeOk}
+                  onClick={() => trader && buildIx(() => placeOrderIx({
+                    owner: trader,
+                    market: key,
+                    orderId: market.nextOrderId,
+                    side,
+                    isBid,
+                    priceCents: Math.floor(price),
+                    shares: BigInt(Math.floor(shares)),
+                  }))}
+                  type="button"
+                >
+                  {pending ? "Firmando…" : `${isBid ? "Comprar" : "Vender"} ${ticketSide}`}
+                </button>
+                <button className="pm-text" type="button" onClick={() => setIsBid((value) => !value)}>
+                  {isBid ? "Quiero vender" : "Quiero comprar"}
+                </button>
+                {!isBid && yesShares === 0n && noShares === 0n ? (
+                  <button className="pm-text" type="button" disabled={pending || !trader} onClick={() => trader && buildIx(() => mintSetIx(trader, key, 100n))}>
+                    Emitir pares para poder vender
                   </button>
-                  <button
-                    className="pm-btn pm-btn-ghost"
-                    disabled={pending || !trader}
-                    onClick={() => trader && buildIx(() => mintSetIx(trader, key, 100n))}
-                    type="button"
-                  >
-                    Emitir 100 pares
-                  </button>
-                </div>
+                ) : null}
               </>
             ) : (
               <p className="pm-note">Este mercado ya no toma órdenes.</p>

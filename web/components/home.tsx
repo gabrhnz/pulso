@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Shell, useBoard, type BoardCategory } from "@/components/shell";
 import { useWire, Wire, type WireItem } from "@/components/wire";
+import { PriceChart } from "@/components/book-chart";
 import { faceFor } from "@/lib/catalog";
 import { closesIn } from "@/lib/format";
+import { bookMid, pushTape } from "@/lib/tape";
 import {
   fetchMarkets,
   fetchOrders,
@@ -37,7 +39,7 @@ function Board() {
   const seenAt = useRef(new Map<string, number>());
   const [markets, setMarkets] = useState<MarketAccount[] | null>(null);
   const [orders, setOrders] = useState<OrderAccount[]>([]);
-  const [samples, setSamples] = useState<Record<string, number[]>>({});
+  const [tapes, setTapes] = useState<Record<string, number[]>>({});
   const [failed, setFailed] = useState(false);
 
   async function refresh() {
@@ -45,6 +47,12 @@ function Board() {
     const books = await Promise.all(nextMarkets.map((market) => fetchOrders(market.address)));
     setMarkets(nextMarkets);
     setOrders(books.flat());
+    const nextTapes: Record<string, number[]> = {};
+    nextMarkets.forEach((market, index) => {
+      const mid = bookMid(books[index] ?? []);
+      if (mid !== null) nextTapes[market.address] = pushTape(market.address, mid);
+    });
+    setTapes(nextTapes);
     setFailed(false);
   }
 
@@ -76,21 +84,6 @@ function Board() {
   }, []);
 
   const openRows = useMemo(() => rank(markets ?? [], orders), [markets, orders]);
-
-  useEffect(() => {
-    if (!markets) return;
-    setSamples((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const row of openRows) {
-        const prev = current[row.market.address] ?? [];
-        if (prev.length > 0 && prev[prev.length - 1] === row.bid) continue;
-        next[row.market.address] = [...prev, row.bid].slice(-8);
-        changed = true;
-      }
-      return changed ? next : current;
-    });
-  }, [markets, openRows]);
 
   const visible = useMemo(() => {
     const needle = fold(query.trim());
@@ -134,14 +127,14 @@ function Board() {
           {status ? <p className={failed ? "status-line slow" : "status-line"} role="status">{status}</p> : null}
           {markets === null ? <Skeletons /> : null}
           {featured ? (
-            <Featured row={featured} samples={samples[featured.market.address] ?? [featured.bid]} />
+            <Featured row={featured} samples={tapes[featured.market.address] ?? []} />
           ) : null}
           {rest.length > 0 ? (
             <>
               <p className="section-title">{category === "Tendencia" ? "Más mercados" : category}</p>
               <div className="market-grid">
                 {rest.map((row) => (
-                  <MarketCard key={row.market.address} row={row} />
+                  <MarketCard key={row.market.address} row={row} samples={tapes[row.market.address] ?? []} />
                 ))}
               </div>
             </>
@@ -158,7 +151,6 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
   const { yes, no } = outcomePrices(row.bid, row.ask);
   const face = faceFor(row.market.question);
   const href = `/market/${row.market.address}`;
-  const series = samples.length > 0 ? samples : [row.bid];
   return (
     <article className="featured">
       <p className="kicker">{face.category} · más activo</p>
@@ -177,7 +169,7 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
           <strong>{centsLabel(yes)}</strong>
           <span>{face.yes}</span>
         </div>
-        <Spark samples={series} />
+        <PriceChart samples={samples.length > 0 ? samples : (row.bid ? [row.bid] : [])} label="Precio medio del libro" />
       </div>
       <div className="trade-buttons">
         <Link className="yes-btn" href={href}>
@@ -193,7 +185,7 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
   );
 }
 
-function MarketCard({ row }: { row: Row }) {
+function MarketCard({ row, samples }: { row: Row; samples: number[] }) {
   const { yes, no } = outcomePrices(row.bid, row.ask);
   const face = faceFor(row.market.question);
   return (
@@ -203,46 +195,12 @@ function MarketCard({ row }: { row: Row }) {
         <h2>{row.market.question}</h2>
       </div>
       <p className="note">{closesIn(row.market.closeUnix)} · {row.size.toLocaleString("es")} en libro</p>
+      <PriceChart samples={samples.length > 0 ? samples : (row.bid ? [row.bid] : [])} label="Precio del libro" />
       <div className="quote-row">
         <span className="quote yes"><span>{face.yes}</span><b>{centsLabel(yes)}</b></span>
         <span className="quote no"><span>{face.no}</span><b>{centsLabel(no)}</b></span>
       </div>
     </Link>
-  );
-}
-
-function Spark({ samples }: { samples: number[] }) {
-  const width = 640;
-  const height = 132;
-  const padX = 4;
-  const padY = 16;
-  const series = samples.length > 0 ? samples : [0];
-  const flat = series.every((value) => value === series[0]);
-  const plotted = series.length === 1 ? [series[0], series[0]] : series;
-  const coords = plotted.map((value, index) => {
-    const clamped = Math.max(0, Math.min(100, value));
-    const x = padX + (index / (plotted.length - 1)) * (width - padX * 2);
-    const y = padY + (1 - clamped / 100) * (height - padY * 2);
-    return [x, y] as const;
-  });
-  const line = coords.map(([x, y], index) => `${index === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
-  const last = coords[coords.length - 1];
-  const first = coords[0];
-  const baseline = height - padY;
-  const area = `${line} L ${last[0].toFixed(1)} ${baseline} L ${first[0].toFixed(1)} ${baseline} Z`;
-  const mid = padY + 0.5 * (height - padY * 2);
-  const live = series[series.length - 1] > 0;
-  const stroke = live ? "#3dcc7a" : "#8b97a8";
-  return (
-    <figure className="spark">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={flat ? "Precio actual" : "Últimas compras"}>
-        <line x1={padX} x2={width - padX} y1={mid} y2={mid} stroke="#2a3140" strokeDasharray="3 5" />
-        {live ? <path d={area} fill="rgba(31, 138, 76, 0.18)" /> : null}
-        <path d={line} fill="none" stroke={stroke} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={last[0]} cy={last[1]} r="4" fill={stroke} />
-      </svg>
-      <figcaption>{flat ? "Precio actual" : "Últimas compras"}</figcaption>
-    </figure>
   );
 }
 
