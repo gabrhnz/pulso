@@ -103,9 +103,7 @@ export function ProposeForm() {
   return (
     <div className="propose-page">
       <header className="rise">
-        <p className="kicker">Proponer</p>
-        <h1>Una pregunta no abre el mercado sola.</h1>
-        <p className="note">Queda en revisión hasta que alguien la liste. Hace falta regla y fuente.</p>
+        <h1>Proponer</h1>
       </header>
       <div className="propose">
         <form className="card rise" onSubmit={onPropose}>
@@ -143,7 +141,7 @@ export function ProposeForm() {
           <div className="propose-row">
             <label>
               Minutos
-              <input type="number" min={1} max={20000} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
+              <input type="number" min={1} max={259200} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
             </label>
             <button className="btn lime" disabled={pending} type="submit">{pending ? "Enviando…" : "Enviar propuesta"}</button>
           </div>

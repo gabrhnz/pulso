@@ -3,9 +3,8 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Shell } from "@/components/shell";
-import { useWire, Wire } from "@/components/wire";
 import { PriceChart } from "@/components/book-chart";
 import { Comments } from "@/components/comments";
 import { faceFor } from "@/lib/catalog";
@@ -82,7 +81,6 @@ function centsLabel(value: number | null): string {
 
 export function MarketView({ address }: { address: string }) {
   const wallet = useWallet();
-  const wire = useWire();
   const [deskKey, setDeskKey] = useState<PublicKey | null>(null);
   const [market, setMarket] = useState<MarketAccount | null>(null);
   const [orders, setOrders] = useState<OrderAccount[] | null>(null);
@@ -101,8 +99,6 @@ export function MarketView({ address }: { address: string }) {
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [tape, setTape] = useState<number[]>([]);
   const [now, setNow] = useState(() => Date.now());
-  const asksRef = useRef<HTMLDivElement>(null);
-
   async function refreshAccount() {
     try {
       const [nextMarket, nextAdmin] = await Promise.all([fetchMarket(address), fetchAdmin()]);
@@ -140,11 +136,6 @@ export function MarketView({ address }: { address: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    const node = asksRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [orders, side]);
 
   useEffect(() => {
     let previous = new Map<string, string>();
@@ -190,8 +181,8 @@ export function MarketView({ address }: { address: string }) {
     setPending(true);
     setTradeError("");
     try {
-      if (local) await sendKeypair(local, instruction);
-      else await sendIx(wallet, instruction);
+      if (wallet.publicKey) await sendIx(wallet, instruction);
+      else if (local) await sendKeypair(local, instruction);
       await refreshAccount();
     } catch (err) {
       setTradeError(message(err));
@@ -208,14 +199,14 @@ export function MarketView({ address }: { address: string }) {
     }
   }
 
-  const trader = deskKey ?? wallet.publicKey;
+  const trader = wallet.publicKey ?? deskKey;
   const yesBid = bestBid(orders, SIDE_YES);
   const noBid = bestBid(orders, SIDE_NO);
 
   if (!market) {
     const text = banner || (checked ? "No encontramos ese mercado." : "Cargando el libro…");
     return (
-      <Shell rail={<Wire items={wire} />}>
+      <Shell>
         <div className="pm pm-screen">
           <Link className="pm-back" href="/mercados">Mercados</Link>
           <p className={banner ? "pm-error" : "pm-note"} style={{ marginTop: 16 }}>{text}</p>
@@ -256,7 +247,7 @@ export function MarketView({ address }: { address: string }) {
   const sizes = [5, 10, 20];
 
   return (
-    <Shell rail={<Wire items={wire} />}>
+    <Shell>
       <div className="pm pm-screen">
         <Link className="pm-back" href="/mercados">Mercados</Link>
         <header className="pm-head">
@@ -319,34 +310,9 @@ export function MarketView({ address }: { address: string }) {
               <span>Tamaño</span>
               <span></span>
             </div>
-            <div className="pm-ladder" aria-live="polite">
-              <div className="pm-asks" ref={asksRef}>
-                <span className="pm-ask-pad" />
-                {asks.map((order) => (
-                  <Level
-                    key={order.address}
-                    order={order}
-                    kind="ask"
-                    maxSize={maxSize}
-                    flash={flash.has(order.address)}
-                    mine={trader?.toBase58()}
-                    pending={pending}
-                    onTake={() => trader && buildIx(() => takeOrderIx({
-                      taker: trader,
-                      maker: new PublicKey(order.owner),
-                      market: key,
-                      order: new PublicKey(order.address),
-                      fillShares: order.sharesRemaining,
-                    }))}
-                    onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
-                  />
-                ))}
-              </div>
-              <p className="pm-spread">
-                {spread === null ? "Sin cruce" : `Spread ${spread}¢`}
-                {bestBidPx && bestAskPx ? <span>compra {bestBidPx}¢ · venta {bestAskPx}¢</span> : null}
-              </p>
-              <div className="pm-bids">
+            <div className="pm-split-book" aria-live="polite">
+              <div>
+                <h3>Órdenes de compra</h3>
                 {bids.map((order) => (
                   <Level
                     key={order.address}
@@ -367,7 +333,33 @@ export function MarketView({ address }: { address: string }) {
                   />
                 ))}
               </div>
+              <div>
+                <h3>Órdenes de venta</h3>
+                {asks.map((order) => (
+                  <Level
+                    key={order.address}
+                    order={order}
+                    kind="ask"
+                    maxSize={maxSize}
+                    flash={flash.has(order.address)}
+                    mine={trader?.toBase58()}
+                    pending={pending}
+                    onTake={() => trader && buildIx(() => takeOrderIx({
+                      taker: trader,
+                      maker: new PublicKey(order.owner),
+                      market: key,
+                      order: new PublicKey(order.address),
+                      fillShares: order.sharesRemaining,
+                    }))}
+                    onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
+                  />
+                ))}
+              </div>
             </div>
+            <p className="pm-spread">
+              {spread === null ? "Sin cruce" : `Spread ${spread}¢`}
+              {bestBidPx && bestAskPx ? <span>compra {bestBidPx}¢ · venta {bestAskPx}¢</span> : null}
+            </p>
             {orders === null ? <p className="pm-note pm-empty">Cargando órdenes…</p> : null}
             {orders !== null && visible.length === 0 ? <p className="pm-note pm-empty">Este lado no tiene órdenes.</p> : null}
           </section>
@@ -406,7 +398,7 @@ export function MarketView({ address }: { address: string }) {
                   <div><dt>{isBid ? "Si gana, ganas" : "Si gana, dejas de cobrar"}</dt><dd>{(isBid ? usdcGain : usdcPayout).toFixed(2)} USDC</dd></div>
                   <div><dt>{isBid ? "Si pierde, pierdes" : "Prima cobrada"}</dt><dd>{usdcCost.toFixed(2)} USDC</dd></div>
                 </dl>
-                <p className="pm-note">Saldo y cifras en USDC de devnet. El programa aún bloquea SOL: {sol(cost)} por esta orden.</p>
+
                 <button
                   className={isBid ? "pm-btn pm-btn-yes pm-send" : "pm-btn pm-btn-no pm-send"}
                   disabled={pending || !trader || !priceOk || !sizeOk}
@@ -473,7 +465,7 @@ export function MarketView({ address }: { address: string }) {
           <h2>Reglas del evento</h2>
           <p>{face.rule}</p>
           <p>Fuente: {face.source}.</p>
-          <p>Sin oráculo. El administrador marca el resultado una sola vez, después del cierre. El programa no lee esa fuente.</p>
+
         </section>
         <Comments market={address} />
       </div>

@@ -131,9 +131,6 @@ export function AccountDesk() {
       <div className="pm pm-account">
         <header>
           <h1 className="pm-title">Tu cuenta</h1>
-          <p className="pm-note" style={{ marginTop: 8 }}>
-            Es una wallet de navegador para devnet, no para dinero real.
-          </p>
         </header>
         {profile ? (
           <section className="pm-card">
@@ -158,8 +155,6 @@ export function AccountDesk() {
           </section>
         ) : profileReady ? (
           <section className="pm-card">
-            <p className="pm-kicker">Perfil</p>
-            <p className="pm-note">Falta el nombre o alguna red. Este perfil sigue incompleto en este navegador.</p>
             <Link
               className="pm-btn pm-btn-yes pm-create"
               href="/entrar"

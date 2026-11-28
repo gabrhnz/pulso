@@ -4,6 +4,7 @@ import Link from "next/link";
 import { SiteFooter } from "@/components/site-footer";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
 import { readDesk, signOutDesk } from "@/lib/desk";
 import { shortKey } from "@/lib/format";
 import { readProfile } from "@/lib/profile";
@@ -30,6 +31,7 @@ export function useBoard(): BoardState {
 export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
+  const { publicKey, disconnect } = useWallet();
   const [query, setQueryState] = useState("");
   const [category, setCategory] = useState<BoardCategory>("Tendencia");
   const [address, setAddress] = useState<string | null>(null);
@@ -44,14 +46,14 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
 
   useEffect(() => {
     const pull = () => {
-      const desk = readDesk();
-      setAddress(desk?.publicKey.toBase58() ?? null);
+      const owner = publicKey ?? readDesk()?.publicKey ?? null;
+      setAddress(owner?.toBase58() ?? null);
       setName(readProfile()?.displayName ?? null);
-      if (!desk) {
+      if (!owner) {
         setUsdc(null);
         return;
       }
-      readUsdcBalance(desk.publicKey).then(setUsdc).catch(() => setUsdc(null));
+      readUsdcBalance(owner).then(setUsdc).catch(() => setUsdc(null));
     };
     pull();
     window.addEventListener("focus", pull);
@@ -62,7 +64,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
       window.removeEventListener("pulso-desk", pull);
       window.clearInterval(timer);
     };
-  }, [path]);
+  }, [path, publicKey]);
 
   function setQuery(value: string) {
     setQueryState(value);
@@ -130,7 +132,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                         <Link href="/mercados" onClick={() => setMenu(false)}>Mercados</Link>
                         <Link href="/entrar" onClick={() => setMenu(false)}>Editar perfil</Link>
                         <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">Pedir USDC de devnet</a>
-                        <button type="button" onClick={() => { signOutDesk(); setMenu(false); }}>Cerrar sesión</button>
+                        <button type="button" onClick={() => { signOutDesk(); disconnect().catch(() => undefined); setMenu(false); }}>Cerrar sesión</button>
                       </div>
                     ) : null}
                   </div>
