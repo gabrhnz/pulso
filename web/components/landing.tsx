@@ -1,0 +1,65 @@
+import Link from "next/link";
+
+const markets = [
+  { href: "/market/HTcWUEpcMKxxo3mrjirpxxk2UsmdZNvw1w7VSH8GrHw4", image: "/markets/falcons.svg", kicker: "Deportes", title: "Falcons o Vikings", yes: "Falcons", no: "Vikings" },
+  { href: "/market/Ppw4TGoB2ee54XxJQpQxhFwcCMbGga8ZwPvhmFP1dKq", image: "/markets/madrid.svg", kicker: "Deportes", title: "Madrid o Alavés", yes: "Madrid", no: "Alavés" },
+  { href: "/market/HpV1GZDnJooMB84JbwHUhCTD6VkvriF1saga3bG1kfhA", image: "/markets/btc.svg", kicker: "Cripto", title: "BTC sobre 95.000", yes: "Arriba", no: "Abajo" },
+  { href: "/market/8o5Qkt2NecM9zKVuEqJM4FAxGZ3k2wdeYfYMhwrMvpci", image: "/markets/feijoo.svg", kicker: "Política", title: "Feijóo, presidente", yes: "Feijóo", no: "Otro" },
+];
+
+export function Landing() {
+  return (
+    <div className="land">
+      <header className="land-nav">
+        <Link className="logo" href="/">
+          <span className="logo-dot" aria-hidden="true" />
+          pulso
+        </Link>
+        <nav>
+          <Link href="/mercados">Mercados</Link>
+          <Link href="/entrar">Entrar</Link>
+        </nav>
+        <Link className="land-cta" href="/mercados">Abrir mercados</Link>
+      </header>
+      <section className="land-hero">
+        <p className="kicker">Mercado de predicción en Solana</p>
+        <h1>Opina con un libro, no con un botón.</h1>
+        <p>
+          Cada pregunta tiene dos opciones, un libro de compras y ventas, y una fuente pública
+          que dice cómo se resuelve.
+        </p>
+        <div className="land-actions">
+          <Link className="land-cta" href="/mercados">Ver los mercados</Link>
+          <Link className="land-ghost" href="/entrar">Crear usuario</Link>
+        </div>
+      </section>
+      <section className="land-grid">
+        {markets.map((market) => (
+          <Link className="land-card" key={market.href} href={market.href}>
+            <img src={market.image} alt="" />
+            <p>{market.kicker}</p>
+            <h2>{market.title}</h2>
+            <div>
+              <span>{market.yes}</span>
+              <span>{market.no}</span>
+            </div>
+          </Link>
+        ))}
+      </section>
+      <section className="land-points">
+        <article>
+          <h2>Libro en devnet</h2>
+          <p>Las órdenes viven en el programa. Comprar y vender no es un formulario vacío.</p>
+        </article>
+        <article>
+          <h2>Resolución con fuente</h2>
+          <p>NFL, LaLiga, Coinbase o el Congreso. Sin esa fuente, el mercado no tiene base.</p>
+        </article>
+        <article>
+          <h2>Cuenta social</h2>
+          <p>Nombre, wallet y X, Instagram y TikTok antes de operar.</p>
+        </article>
+      </section>
+    </div>
+  );
+}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { readDesk } from "@/lib/desk";
+import { readDesk, signOutDesk } from "@/lib/desk";
 import { shortKey } from "@/lib/format";
 import { readProfile } from "@/lib/profile";
 
@@ -32,6 +32,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
   const [category, setCategory] = useState<BoardCategory>("Tendencia");
   const [address, setAddress] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search).get("q") ?? "";
@@ -45,16 +46,18 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
     };
     pull();
     window.addEventListener("focus", pull);
+    window.addEventListener("pulso-desk", pull);
     const timer = window.setInterval(pull, 2000);
     return () => {
       window.removeEventListener("focus", pull);
+      window.removeEventListener("pulso-desk", pull);
       window.clearInterval(timer);
     };
   }, [path]);
 
   function setQuery(value: string) {
     setQueryState(value);
-    if (path !== "/" || typeof window === "undefined") return;
+    if (path !== "/mercados" || typeof window === "undefined") return;
     const url = new URL(window.location.href);
     const trimmed = value.trim();
     if (trimmed) url.searchParams.set("q", trimmed);
@@ -64,9 +67,9 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
 
   function onSearch(event: FormEvent) {
     event.preventDefault();
-    if (path === "/") return;
+    if (path === "/mercados") return;
     const trimmed = query.trim();
-    router.push(trimmed ? `/?q=${encodeURIComponent(trimmed)}` : "/");
+    router.push(trimmed ? `/mercados?q=${encodeURIComponent(trimmed)}` : "/mercados");
   }
 
   return (
@@ -81,9 +84,8 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                   pulso
                 </Link>
                 <nav className="top-links" aria-label="Pulso">
-                  <Link href="/" aria-current={path === "/" ? "page" : undefined}>Mercados</Link>
+                  <Link href="/mercados" aria-current={path === "/mercados" ? "page" : undefined}>Mercados</Link>
                   <Link href="/entrar" aria-current={path === "/entrar" ? "page" : undefined}>Entrar</Link>
-                  <Link href="/cuenta" aria-current={path === "/cuenta" ? "page" : undefined}>Tu cuenta</Link>
                 </nav>
               </div>
               <form className="top-search" role="search" onSubmit={onSearch}>
@@ -99,18 +101,35 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                 />
               </form>
               <div className="top-right">
-                <Link
-                  className="account-link"
-                  href="/cuenta"
-                  data-on={address ? "true" : "false"}
-                  style={name ? { fontFamily: "var(--font-sans), sans-serif", fontWeight: 600 } : undefined}
-                  title={name ? address ?? undefined : undefined}
-                >
-                  {name ?? (address ? shortKey(address) : "Tu cuenta")}
-                </Link>
+                {address ? (
+                  <div className="wallet-menu">
+                    <button
+                      className="account-link"
+                      type="button"
+                      aria-expanded={menu}
+                      onClick={() => setMenu((open) => !open)}
+                    >
+                      {name ?? shortKey(address)}
+                    </button>
+                    {menu ? (
+                      <div className="wallet-pop" role="menu">
+                        <p>{name ?? "Wallet"}</p>
+                        <p className="note">{shortKey(address)}</p>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(address); setMenu(false); }}>Copiar dirección</button>
+                        <Link href="/cuenta" onClick={() => setMenu(false)}>Tu cuenta</Link>
+                        <Link href="/mercados" onClick={() => setMenu(false)}>Mercados</Link>
+                        <Link href="/entrar" onClick={() => setMenu(false)}>Editar perfil</Link>
+                        <a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Pedir SOL de devnet</a>
+                        <button type="button" onClick={() => { signOutDesk(); setMenu(false); }}>Cerrar sesión</button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <Link className="account-link" href="/entrar">Entrar</Link>
+                )}
               </div>
             </header>
-            {path === "/" ? (
+            {path === "/mercados" ? (
               <div className="chip-row" role="tablist" aria-label="Categorías">
                 {CATEGORIES.map((item) => (
                   <button

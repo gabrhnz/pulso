@@ -51,8 +51,8 @@ Apply `supabase/schema.sql` in the Supabase SQL editor before creating markets. 
 
 ## Demo
 
-1. Connect a devnet wallet.
-2. Show a listed market and its bid/ask book. A proposal on the home page is not a market yet.
+1. Open the landing, then Mercados.
+2. Show a listed market, its two named outcomes, the resolution source, and the bid/ask book.
 3. Mint a yes/no pair, rest a limit order, and take the other side from a second wallet.
 4. After the close time, the admin resolves and the winner redeems.
 

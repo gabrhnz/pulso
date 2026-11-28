@@ -202,7 +202,7 @@ export function MarketView({ address }: { address: string }) {
     return (
       <Shell rail={<Wire items={wire} />}>
         <div className="pm">
-          <Link className="pm-back" href="/">Mercados</Link>
+          <Link className="pm-back" href="/mercados">Mercados</Link>
           <p className={banner ? "pm-error" : "pm-note"} style={{ marginTop: 16 }}>{text}</p>
         </div>
       </Shell>
@@ -230,7 +230,7 @@ export function MarketView({ address }: { address: string }) {
   return (
     <Shell rail={<Wire items={wire} />}>
       <div className="pm">
-        <Link className="pm-back" href="/">Mercados</Link>
+        <Link className="pm-back" href="/mercados">Mercados</Link>
         <header className="pm-head">
           <div className="pm-title-row">
             <img className="pm-cover" src={face.image} alt="" />

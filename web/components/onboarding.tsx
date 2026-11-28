@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
-import { createDesk, readDesk } from "@/lib/desk";
+import { createDesk, hasStoredDesk, readDesk, resumeDesk } from "@/lib/desk";
 import { cleanHandle, nameIssue, readProfile, saveProfile, socialIssue } from "@/lib/profile";
 import "./market.css";
 
@@ -14,6 +14,7 @@ export function Onboarding() {
   const router = useRouter();
   const wire = useWire();
   const [ready, setReady] = useState(false);
+  const [stored, setStored] = useState(false);
   const [step, setStep] = useState(0);
   const [address, setAddress] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState("");
@@ -23,6 +24,7 @@ export function Onboarding() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    setStored(hasStoredDesk());
     setAddress(readDesk()?.publicKey.toBase58() ?? null);
     const profile = readProfile();
     if (profile) {
@@ -49,10 +51,11 @@ export function Onboarding() {
     event.preventDefault();
     setError("");
     if (step === 0) {
-      const existing = readDesk();
+      const existing = readDesk() ?? (hasStoredDesk() ? resumeDesk() : null);
       if (!existing) {
         const desk = createDesk();
         setAddress(desk.publicKey.toBase58());
+        setStored(true);
         return;
       }
       setAddress(existing.publicKey.toBase58());
@@ -84,10 +87,10 @@ export function Onboarding() {
       setError("Revisa el nombre y los tres usuarios.");
       return;
     }
-    router.push("/");
+    router.push("/mercados");
   }
 
-  const submitLabel = step === 0 && !address ? "Crear wallet" : step === 2 ? "Guardar" : "Continuar";
+  const submitLabel = step === 0 && !address ? (stored ? "Entrar con tu wallet" : "Crear wallet") : step === 2 ? "Guardar" : "Continuar";
 
   return (
     <Shell rail={<Wire items={wire} />}>
