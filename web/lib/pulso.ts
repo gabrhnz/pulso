@@ -7,8 +7,6 @@ import {
   TransactionInstruction,
   type AccountMeta,
 } from "@solana/web3.js";
-import bs58 from "bs58";
-
 export const PROGRAM_ID = new PublicKey(
   "4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x",
 );
@@ -18,7 +16,10 @@ export const SHARE_LAMPORTS = 1_000_000n;
 export const SIDE_YES = 1;
 export const SIDE_NO = 2;
 
-export const connection = new Connection(RPC_ENDPOINT, "confirmed");
+export const connection = new Connection(RPC_ENDPOINT, {
+  commitment: "confirmed",
+  disableRetryOnRateLimit: true,
+});
 
 export type MarketAccount = {
   address: string;
@@ -314,42 +315,50 @@ export async function sendIx(
   },
   instruction: TransactionInstruction,
 ): Promise<string> {
-  if (!wallet.publicKey) throw new Error("Conecta una wallet en devnet.");
-  const { blockhash, lastValidBlockHeight } =
-    await connection.getLatestBlockhash("confirmed");
-  const tx = new Transaction({
-    feePayer: wallet.publicKey,
-    blockhash,
-    lastValidBlockHeight,
-  }).add(instruction);
-  const signature = await wallet.sendTransaction(tx, connection);
-  await connection.confirmTransaction(
-    { signature, blockhash, lastValidBlockHeight },
-    "confirmed",
-  );
-  return signature;
+  try {
+    if (!wallet.publicKey) throw new Error("Conecta una wallet en devnet.");
+    const { blockhash, lastValidBlockHeight } =
+      await connection.getLatestBlockhash("confirmed");
+    const tx = new Transaction({
+      feePayer: wallet.publicKey,
+      blockhash,
+      lastValidBlockHeight,
+    }).add(instruction);
+    const signature = await wallet.sendTransaction(tx, connection);
+    await connection.confirmTransaction(
+      { signature, blockhash, lastValidBlockHeight },
+      "confirmed",
+    );
+    return signature;
+  } catch (error) {
+    return rethrowRpc(error);
+  }
 }
 
 export async function sendKeypair(
   payer: { publicKey: PublicKey; secretKey: Uint8Array },
   instruction: TransactionInstruction,
 ): Promise<string> {
-  const { Keypair } = await import("@solana/web3.js");
-  const signer = Keypair.fromSecretKey(payer.secretKey);
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-  const tx = new Transaction({ feePayer: signer.publicKey, blockhash, lastValidBlockHeight }).add(instruction);
-  tx.sign(signer);
-  const signature = await connection.sendRawTransaction(tx.serialize());
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const status = await connection.getSignatureStatuses([signature]);
-    const value = status.value[0];
-    if (value?.err) throw new Error(JSON.stringify(value.err));
-    if (value?.confirmationStatus === "confirmed" || value?.confirmationStatus === "finalized") {
-      return signature;
+  try {
+    const { Keypair } = await import("@solana/web3.js");
+    const signer = Keypair.fromSecretKey(payer.secretKey);
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+    const tx = new Transaction({ feePayer: signer.publicKey, blockhash, lastValidBlockHeight }).add(instruction);
+    tx.sign(signer);
+    const signature = await connection.sendRawTransaction(tx.serialize());
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const status = await connection.getSignatureStatuses([signature]);
+      const value = status.value[0];
+      if (value?.err) throw new Error("La transacción falló en devnet.");
+      if (value?.confirmationStatus === "confirmed" || value?.confirmationStatus === "finalized") {
+        return signature;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    throw new Error("La transacción no confirmó a tiempo.");
+  } catch (error) {
+    return rethrowRpc(error);
   }
-  throw new Error("La transacción no confirmó a tiempo.");
 }
 
 function view(data: Uint8Array): DataView {
@@ -447,36 +456,160 @@ export function decodeOrder(address: PublicKey, data: Uint8Array): OrderAccount 
   };
 }
 
-async function accountsOf(discriminator: Uint8Array, extra: { memcmp: { offset: number; bytes: string } }[] = []) {
-  return connection.getProgramAccounts(PROGRAM_ID, {
-    filters: [{ memcmp: { offset: 0, bytes: bs58.encode(discriminator) } }, ...extra],
-  });
+// Public devnet 429s if each view calls getProgramAccounts on its own timer.
+const READ_INTERVAL_MS = 12_000;
+const SATURATED = "Devnet está saturado. Reintentando.";
+const READ_FAILED = "No se pudo leer devnet.";
+
+type BoardSnapshot = {
+  markets: MarketAccount[];
+  proposals: ProposalAccount[];
+  orders: OrderAccount[];
+};
+
+let boardSnapshot: BoardSnapshot | null = null;
+let boardInflight: Promise<BoardSnapshot> | null = null;
+let lastBoardReadAt = 0;
+let lastBoardError: Error | null = null;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimited(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { message?: unknown; code?: unknown; status?: unknown };
+  if (record.code === 429 || record.status === 429) return true;
+  const message = typeof record.message === "string" ? record.message : "";
+  return /\b429\b/.test(message) || /rate limit/i.test(message) || /too many requests/i.test(message);
+}
+
+function publicReadError(error: unknown): Error {
+  return new Error(isRateLimited(error) ? SATURATED : READ_FAILED);
+}
+
+function rethrowRpc(error: unknown): never {
+  if (error instanceof Error && (error.message === SATURATED || error.message === "Conecta una wallet en devnet." || error.message === "La transacción no confirmó a tiempo." || error.message === "La transacción falló en devnet.")) {
+    throw error;
+  }
+  if (isRateLimited(error)) throw new Error(SATURATED);
+  const message = error instanceof Error ? error.message : "";
+  if (/"jsonrpc"/i.test(message) || /\b429\b/.test(message)) throw new Error(READ_FAILED);
+  if (error instanceof Error) throw error;
+  throw new Error("No se pudo completar.");
+}
+
+async function withBackoff<T>(run: () => Promise<T>): Promise<T> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      last = error;
+      if (attempt >= 2 || !isRateLimited(error)) break;
+      await sleep(attempt === 0 ? 800 : 2_000);
+    }
+  }
+  throw publicReadError(last);
+}
+
+function hasDisc(data: Uint8Array, discriminator: Uint8Array): boolean {
+  return data.length >= 8 && discriminator.every((byte, index) => data[index] === byte);
+}
+
+async function readBoard(): Promise<BoardSnapshot> {
+  const rows = await connection.getProgramAccounts(PROGRAM_ID);
+  const markets: MarketAccount[] = [];
+  const proposals: ProposalAccount[] = [];
+  const orders: OrderAccount[] = [];
+  for (const row of rows) {
+    const data = row.account.data;
+    if (hasDisc(data, MARKET_DISC)) {
+      const market = decodeMarket(row.pubkey, data);
+      if (market.question.length >= 8 && market.closeUnix > 1_700_000_000) markets.push(market);
+    } else if (hasDisc(data, PROPOSAL_DISC)) {
+      proposals.push(decodeProposal(row.pubkey, data));
+    } else if (hasDisc(data, ORDER_DISC)) {
+      const order = decodeOrder(row.pubkey, data);
+      if (order.sharesRemaining > 0n) orders.push(order);
+    }
+  }
+  markets.sort((a, b) => a.closeUnix - b.closeUnix);
+  proposals.sort((a, b) => b.closeUnix - a.closeUnix);
+  return { markets, proposals, orders };
+}
+
+async function pullBoard(): Promise<BoardSnapshot> {
+  try {
+    const next = await withBackoff(readBoard);
+    boardSnapshot = next;
+    lastBoardError = null;
+    return next;
+  } catch (error) {
+    const wrapped = error instanceof Error ? error : publicReadError(error);
+    if (boardSnapshot && wrapped.message === SATURATED) {
+      lastBoardError = null;
+      return boardSnapshot;
+    }
+    lastBoardError = wrapped;
+    throw wrapped;
+  } finally {
+    lastBoardReadAt = Date.now();
+    boardInflight = null;
+  }
+}
+
+function loadSnapshot(): Promise<BoardSnapshot> {
+  if (boardInflight) return boardInflight;
+  const cooling = lastBoardReadAt > 0 && Date.now() - lastBoardReadAt < READ_INTERVAL_MS;
+  if (cooling && boardSnapshot) return Promise.resolve(boardSnapshot);
+  if (cooling && lastBoardError) return Promise.reject(lastBoardError);
+  boardInflight = pullBoard();
+  return boardInflight;
+}
+
+export async function loadBoard(): Promise<{
+  markets: MarketAccount[];
+  proposals: ProposalAccount[];
+  orders: OrderAccount[];
+}> {
+  const board = await loadSnapshot();
+  return {
+    markets: board.markets.slice(),
+    proposals: board.proposals.slice(),
+    orders: board.orders.slice(),
+  };
+}
+
+async function readAccount(pubkey: PublicKey) {
+  return withBackoff(() => connection.getAccountInfo(pubkey));
 }
 
 export async function fetchAdmin(): Promise<string | null> {
-  const info = await connection.getAccountInfo(configPda());
-  if (!info) return null;
-  return readPubkey(info.data, 8);
+  try {
+    const info = await readAccount(configPda());
+    if (!info) return null;
+    return readPubkey(info.data, 8);
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchMarkets(): Promise<MarketAccount[]> {
-  const rows = await accountsOf(MARKET_DISC);
-  return rows
-    .map((row) => decodeMarket(row.pubkey, row.account.data))
-    .filter((market) => market.question.length >= 8 && market.closeUnix > 1_700_000_000)
-    .sort((a, b) => a.closeUnix - b.closeUnix);
+  return (await loadSnapshot()).markets.slice();
 }
 
 export async function fetchProposals(): Promise<ProposalAccount[]> {
-  const rows = await accountsOf(PROPOSAL_DISC);
-  return rows
-    .map((row) => decodeProposal(row.pubkey, row.account.data))
-    .sort((a, b) => b.closeUnix - a.closeUnix);
+  return (await loadSnapshot()).proposals.slice();
+}
+
+export async function fetchOrders(market: string): Promise<OrderAccount[]> {
+  return (await loadSnapshot()).orders.filter((order) => order.market === market);
 }
 
 export async function fetchMarket(address: string): Promise<MarketAccount | null> {
   const key = new PublicKey(address);
-  const info = await connection.getAccountInfo(key);
+  const info = await readAccount(key);
   if (!info || !info.owner.equals(PROGRAM_ID)) return null;
   return decodeMarket(key, info.data);
 }
@@ -485,47 +618,25 @@ export function watchOrders(market: string, onOrders: (orders: OrderAccount[]) =
   let stopped = false;
   const pull = () => {
     if (stopped) return;
-    fetchOrders(market).then((orders) => {
-      if (!stopped) onOrders(orders);
-    }).catch(() => undefined);
+    fetchOrders(market)
+      .then((orders) => {
+        if (!stopped) onOrders(orders);
+      })
+      .catch(() => undefined);
   };
   pull();
-  const timer = setInterval(pull, 3000);
-  let subscription = 0;
-  try {
-    subscription = connection.onProgramAccountChange(
-      PROGRAM_ID,
-      pull,
-      "confirmed",
-      [
-        { memcmp: { offset: 0, bytes: bs58.encode(ORDER_DISC) } },
-        { memcmp: { offset: 8, bytes: market } },
-      ],
-    );
-  } catch {
-    subscription = 0;
-  }
+  const timer = setInterval(pull, READ_INTERVAL_MS);
   return () => {
     stopped = true;
     clearInterval(timer);
-    if (subscription) connection.removeProgramAccountChangeListener(subscription);
   };
-}
-
-export async function fetchOrders(market: string): Promise<OrderAccount[]> {
-  const rows = await accountsOf(ORDER_DISC, [
-    { memcmp: { offset: 8, bytes: market } },
-  ]);
-  return rows
-    .map((row) => decodeOrder(row.pubkey, row.account.data))
-    .filter((order) => order.sharesRemaining > 0n);
 }
 
 export async function fetchPosition(
   market: string,
   owner: PublicKey,
 ): Promise<PositionAccount | null> {
-  const info = await connection.getAccountInfo(positionPda(new PublicKey(market), owner));
+  const info = await readAccount(positionPda(new PublicKey(market), owner));
   if (!info) return null;
   return {
     yesShares: readU64(info.data, 8 + 32 + 32),

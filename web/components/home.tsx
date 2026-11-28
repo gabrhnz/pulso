@@ -3,11 +3,13 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { Shell } from "@/components/shell";
-import { useWire, Wire } from "@/components/wire";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Shell, useBoard, type BoardCategory } from "@/components/shell";
+import { useWire, Wire, type WireItem } from "@/components/wire";
+import { readDesk } from "@/lib/desk";
 import { closesIn, shortKey } from "@/lib/format";
 import {
+  PROGRAM_ID,
   fetchAdmin,
   fetchMarkets,
   fetchOrders,
@@ -20,19 +22,44 @@ import {
   type OrderAccount,
   type ProposalAccount,
 } from "@/lib/pulso";
-import { readDesk } from "@/lib/desk";
+
+const KEYWORDS: Record<Exclude<BoardCategory, "Tendencia">, string[]> = {
+  Cripto: ["bitcoin", "btc", "ethereum", "eth", "solana", "sol", "cripto", "crypto", "token", "usdc", "usdt", "doge"],
+  Deportes: ["deporte", "futbol", "partido", "gol", "nba", "nfl", "mundial", "tenis", "liga", "copa", "olimpi"],
+  Política: ["politic", "eleccion", "presidente", "gobierno", "congreso", "voto", "senado", "candidato", "referendum"],
+};
+
+type Row = {
+  market: MarketAccount;
+  bid: number;
+  ask: number;
+  size: number;
+  count: number;
+};
 
 export function Home() {
+  return (
+    <Shell>
+      <Board />
+    </Shell>
+  );
+}
+
+function Board() {
   const wallet = useWallet();
   const wire = useWire();
+  const { query, category } = useBoard();
+  const seenAt = useRef(new Map<string, number>());
   const [admin, setAdmin] = useState<string | null>(null);
+  const [deskOn, setDeskOn] = useState<string | null>(null);
   const [markets, setMarkets] = useState<MarketAccount[] | null>(null);
   const [orders, setOrders] = useState<OrderAccount[]>([]);
   const [proposals, setProposals] = useState<ProposalAccount[]>([]);
-  const [query, setQuery] = useState("");
+  const [samples, setSamples] = useState<Record<string, number[]>>({});
   const [question, setQuestion] = useState("");
   const [minutes, setMinutes] = useState(120);
   const [error, setError] = useState("");
+  const [slow, setSlow] = useState(false);
   const [pending, setPending] = useState(false);
 
   async function refresh() {
@@ -46,33 +73,72 @@ export function Home() {
     setMarkets(nextMarkets);
     setProposals(nextProposals.filter((item) => item.status === 0));
     setOrders(books.flat());
+    setSlow(false);
   }
 
   useEffect(() => {
-    refresh().catch((err: unknown) => setError(message(err)));
-    const timer = setInterval(() => {
-      refresh().catch(() => undefined);
-    }, 4000);
-    return () => clearInterval(timer);
+    setDeskOn(readDesk()?.publicKey.toBase58() ?? null);
   }, []);
 
-  const ranked = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return (markets ?? [])
-      .filter((market) => market.outcome === 0)
-      .filter((market) => market.question.toLowerCase().includes(needle))
-      .map((market) => {
-        const book = orders.filter((order) => order.market === market.address);
-        const yes = book.filter((order) => order.side === 1);
-        const bid = maxPrice(yes.filter((order) => order.isBid));
-        const ask = minPrice(yes.filter((order) => !order.isBid));
-        const heat = book.reduce((sum, order) => sum + Number(order.sharesRemaining), 0) + (bid && ask ? 40 : 0);
-        return { market, bid, ask, heat, count: book.length };
-      })
-      .sort((a, b) => b.heat - a.heat);
-  }, [markets, orders, query]);
+  useEffect(() => {
+    let alive = true;
+    const pull = () => {
+      refresh()
+        .then(() => {
+          if (alive) setSlow(false);
+        })
+        .catch((err: unknown) => {
+          if (alive && rateLimited(err)) setSlow(true);
+        });
+    };
+    pull();
+    const timer = window.setInterval(pull, 13000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
-  async function onPropose(event: React.FormEvent) {
+  const openRows = useMemo(() => rank(markets ?? [], orders), [markets, orders]);
+
+  useEffect(() => {
+    if (!markets) return;
+    setSamples((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const row of openRows) {
+        const prev = current[row.market.address] ?? [];
+        if (prev.length > 0 && prev[prev.length - 1] === row.bid) continue;
+        next[row.market.address] = [...prev, row.bid].slice(-8);
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [markets, openRows]);
+
+  const visible = useMemo(() => {
+    const needle = fold(query.trim());
+    return openRows.filter((row) => {
+      const hay = fold(row.market.question);
+      if (needle && !hay.includes(needle)) return false;
+      return matchesCategory(hay, category);
+    });
+  }, [openRows, query, category]);
+
+  const headlines = useMemo<WireItem[]>(() => {
+    return openRows.slice(0, 8).map((row, index) => {
+      let at = seenAt.current.get(row.market.address);
+      if (!at) {
+        at = Date.now() - index * 1500;
+        seenAt.current.set(row.market.address, at);
+      }
+      const { yes, no } = outcomePrices(row.bid, row.ask);
+      const price = yes !== null ? `Sí ${yes}¢` : no !== null ? `No ${no}¢` : "Sin precio";
+      return { id: `live-${row.market.address}`, at, text: `${price} · ${clip(row.market.question)}` };
+    });
+  }, [openRows]);
+
+  async function onPropose(event: FormEvent) {
     event.preventDefault();
     const desk = readDesk();
     const signer = desk ?? wallet.publicKey;
@@ -94,7 +160,8 @@ export function Home() {
       setQuestion("");
       await refresh();
     } catch (err) {
-      setError(message(err));
+      if (rateLimited(err)) setSlow(true);
+      else setError(message(err));
     } finally {
       setPending(false);
     }
@@ -103,7 +170,7 @@ export function Home() {
   async function list(proposal: string) {
     const desk = readDesk();
     const adminKey = desk?.publicKey.toBase58() ?? wallet.publicKey?.toBase58();
-    if (adminKey !== admin) return;
+    if (!admin || adminKey !== admin) return;
     setPending(true);
     setError("");
     try {
@@ -112,82 +179,254 @@ export function Home() {
       else await sendIx(wallet, ix);
       await refresh();
     } catch (err) {
-      setError(message(err));
+      if (rateLimited(err)) setSlow(true);
+      else setError(message(err));
     } finally {
       setPending(false);
     }
   }
 
-  const isAdmin = (readDesk()?.publicKey.toBase58() ?? wallet.publicKey?.toBase58()) === admin;
+  const isAdmin = !!admin && (deskOn ?? wallet.publicKey?.toBase58()) === admin;
+  const featured = visible[0];
+  const rest = visible.slice(1);
 
   return (
-    <Shell rail={<Wire items={wire} />}>
-      <label className="search-label">
-        <span className="note">Buscar mercados</span>
-        <input className="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tasa, hackathon, libro…" />
-      </label>
-      <h1 className="desk-title">Los más calientes</h1>
-      <p className="note">El orden sigue el tamaño del libro. Se actualiza solo.</p>
-      {markets === null ? <p className="note">Leyendo devnet…</p> : null}
-      {markets !== null && ranked.length === 0 ? (
-        <p className="note">Ningún mercado coincide con esa búsqueda.</p>
-      ) : null}
-      <div className="hot-list">
-        {ranked.map((row, index) => (
-          <Link className="hot-row" key={row.market.address} href={`/market/${row.market.address}`}>
-            <div>
-              <p className="note">#{index + 1} · {closesIn(row.market.closeUnix)} · {row.count} órdenes</p>
-              <strong>{row.market.question}</strong>
-            </div>
-            <div className="stat bid"><span>Compra</span><b>{row.bid ? `${row.bid}¢` : "—"}</b></div>
-            <div className="stat ask"><span>Venta</span><b>{row.ask ? `${row.ask}¢` : "—"}</b></div>
-          </Link>
-        ))}
-      </div>
-
-      <section className="desk-split">
-        <form className="card" onSubmit={onPropose}>
-          <p className="note">Proponer</p>
-          <h2>Queda en revisión.</h2>
-          <label>
-            Pregunta
-            <input value={question} onChange={(event) => setQuestion(event.target.value)} required />
-          </label>
-          <label>
-            Cierra en minutos
-            <input type="number" min={1} max={20000} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
-          </label>
-          <button className="btn lime" disabled={pending} type="submit">{pending ? "Enviando…" : "Enviar propuesta"}</button>
-          {error ? <p className="error">{error}</p> : null}
-        </form>
-        <section className="card">
-          <p className="note">En revisión</p>
-          {proposals.length === 0 ? <p>No hay propuestas nuevas.</p> : null}
-          {proposals.map((proposal) => (
-            <div className="proposal" key={proposal.address}>
-              <div>
-                <strong>{proposal.question}</strong>
-                <p className="note">{shortKey(proposal.proposer)}</p>
+      <div className="board">
+        <div className="board-main" aria-busy={markets === null}>
+          {slow ? <p className="slow" role="status">Devnet está lento. Reintentando.</p> : null}
+          {markets === null ? <Skeletons /> : null}
+          {markets !== null && visible.length === 0 ? (
+            <p className="note empty-board">
+              {query.trim()
+                ? "Ningún mercado coincide con esa búsqueda."
+                : category === "Tendencia"
+                  ? "Todavía no hay mercados abiertos."
+                  : `No hay mercados de ${category} ahora.`}
+            </p>
+          ) : null}
+          {featured ? (
+            <Featured row={featured} samples={samples[featured.market.address] ?? [featured.bid]} />
+          ) : null}
+          {rest.length > 0 ? (
+            <>
+              <p className="section-title">Más mercados</p>
+              <div className="market-grid">
+                {rest.map((row) => (
+                  <MarketCard key={row.market.address} row={row} />
+                ))}
               </div>
-              {isAdmin ? (
-                <button className="btn blue" disabled={pending} onClick={() => list(proposal.address)} type="button">Listar</button>
-              ) : (
-                <span className="pill soft">en revisión</span>
-              )}
-            </div>
-          ))}
-        </section>
-      </section>
-    </Shell>
+            </>
+          ) : null}
+        </div>
+        <div className="board-news">
+          <Wire items={wire} fallback={headlines} loaded={markets !== null} />
+        </div>
+        <div className="board-propose">
+          {error ? <p className="error">{error}</p> : null}
+          <div className="propose">
+            <form className="card" onSubmit={onPropose}>
+              <h2>Proponer</h2>
+              <p className="note">Queda en revisión. No abre sola.</p>
+              <label>
+                Pregunta
+                <input value={question} onChange={(event) => setQuestion(event.target.value)} required />
+              </label>
+              <div className="propose-row">
+                <label>
+                  Minutos
+                  <input
+                    type="number"
+                    min={1}
+                    max={20000}
+                    value={minutes}
+                    onChange={(event) => setMinutes(Number(event.target.value))}
+                  />
+                </label>
+                <button className="btn lime" disabled={pending} type="submit">
+                  {pending ? "Enviando…" : "Enviar propuesta"}
+                </button>
+              </div>
+              <p className="note">Programa {shortKey(PROGRAM_ID.toBase58())}</p>
+            </form>
+            <section className="card">
+              <h2>En revisión</h2>
+              {proposals.length === 0 ? <p className="note">No hay propuestas nuevas.</p> : null}
+              <div className="proposal-list">
+                {proposals.map((proposal) => (
+                  <div className="proposal" key={proposal.address}>
+                    <div>
+                      <strong>{proposal.question}</strong>
+                      <p className="note">{shortKey(proposal.proposer)}</p>
+                    </div>
+                    {isAdmin ? (
+                      <button className="btn blue" disabled={pending} onClick={() => list(proposal.address)} type="button">
+                        Listar
+                      </button>
+                    ) : (
+                      <span className="pill soft">en revisión</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
   );
 }
 
-function maxPrice(orders: OrderAccount[]): number {
-  return orders.length ? Math.max(...orders.map((order) => order.priceCents)) : 0;
+function Featured({ row, samples }: { row: Row; samples: number[] }) {
+  const { yes, no } = outcomePrices(row.bid, row.ask);
+  const href = `/market/${row.market.address}`;
+  const series = samples.length > 0 ? samples : [row.bid];
+  return (
+    <article className="featured">
+      <p className="kicker">Más activo</p>
+      <h1>
+        <Link href={href}>{row.market.question}</Link>
+      </h1>
+      <p className="note">
+        {closesIn(row.market.closeUnix)} · {row.size.toLocaleString("es")} en libro
+        {row.bid && row.ask ? ` · libro ${row.bid}¢ / ${row.ask}¢` : ""}
+      </p>
+      <div className="featured-chart">
+        <div className="featured-price">
+          <strong>{centsLabel(yes)}</strong>
+          <span>Sí</span>
+        </div>
+        <Spark samples={series} />
+      </div>
+      <div className="trade-buttons">
+        <Link className="yes-btn" href={href}>
+          <span>Sí</span>
+          <strong>{centsLabel(yes)}</strong>
+        </Link>
+        <Link className="no-btn" href={href}>
+          <span>No</span>
+          <strong>{centsLabel(no)}</strong>
+        </Link>
+      </div>
+    </article>
+  );
 }
-function minPrice(orders: OrderAccount[]): number {
-  return orders.length ? Math.min(...orders.map((order) => order.priceCents)) : 0;
+
+function MarketCard({ row }: { row: Row }) {
+  const { yes, no } = outcomePrices(row.bid, row.ask);
+  return (
+    <Link className="market-card" href={`/market/${row.market.address}`}>
+      <h2>{row.market.question}</h2>
+      <p className="note">{closesIn(row.market.closeUnix)} · {row.size.toLocaleString("es")} en libro</p>
+      <div className="quote-row">
+        <span className="quote yes"><span>Sí</span><b>{centsLabel(yes)}</b></span>
+        <span className="quote no"><span>No</span><b>{centsLabel(no)}</b></span>
+      </div>
+    </Link>
+  );
 }
+
+function Spark({ samples }: { samples: number[] }) {
+  const width = 640;
+  const height = 132;
+  const padX = 4;
+  const padY = 16;
+  const series = samples.length > 0 ? samples : [0];
+  const flat = series.every((value) => value === series[0]);
+  const plotted = series.length === 1 ? [series[0], series[0]] : series;
+  const coords = plotted.map((value, index) => {
+    const clamped = Math.max(0, Math.min(100, value));
+    const x = padX + (index / (plotted.length - 1)) * (width - padX * 2);
+    const y = padY + (1 - clamped / 100) * (height - padY * 2);
+    return [x, y] as const;
+  });
+  const line = coords.map(([x, y], index) => `${index === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  const last = coords[coords.length - 1];
+  const first = coords[0];
+  const baseline = height - padY;
+  const area = `${line} L ${last[0].toFixed(1)} ${baseline} L ${first[0].toFixed(1)} ${baseline} Z`;
+  const mid = padY + 0.5 * (height - padY * 2);
+  const live = series[series.length - 1] > 0;
+  const stroke = live ? "#3dcc7a" : "#8b97a8";
+  return (
+    <figure className="spark">
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={flat ? "Precio actual" : "Últimas compras"}>
+        <line x1={padX} x2={width - padX} y1={mid} y2={mid} stroke="#2a3140" strokeDasharray="3 5" />
+        {live ? <path d={area} fill="rgba(31, 138, 76, 0.18)" /> : null}
+        <path d={line} fill="none" stroke={stroke} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={last[0]} cy={last[1]} r="4" fill={stroke} />
+      </svg>
+      <figcaption>{flat ? "Precio actual" : "Últimas compras"}</figcaption>
+    </figure>
+  );
+}
+
+function Skeletons() {
+  return (
+    <div aria-hidden="true">
+      <div className="skel featured-skel" />
+      <div className="market-grid">
+        <div className="skel" />
+        <div className="skel" />
+        <div className="skel" />
+        <div className="skel" />
+      </div>
+    </div>
+  );
+}
+
+function rank(markets: MarketAccount[], orders: OrderAccount[]): Row[] {
+  return markets
+    .filter((market) => market.outcome === 0)
+    .map((market) => {
+      const book = orders.filter((order) => order.market === market.address);
+      const yes = book.filter((order) => order.side === 1);
+      const bids = yes.filter((order) => order.isBid).map((order) => order.priceCents);
+      const asks = yes.filter((order) => !order.isBid).map((order) => order.priceCents);
+      const size = book.reduce((sum, order) => sum + Number(order.sharesRemaining), 0);
+      return {
+        market,
+        bid: bids.length ? Math.max(...bids) : 0,
+        ask: asks.length ? Math.min(...asks) : 0,
+        size,
+        count: book.length,
+      };
+    })
+    .sort((a, b) => b.size - a.size || b.count - a.count || a.market.question.localeCompare(b.market.question, "es"));
+}
+
+function outcomePrices(bid: number, ask: number): { yes: number | null; no: number | null } {
+  if (bid > 0) return { yes: bid, no: Math.max(0, 100 - bid) };
+  if (ask > 0) return { yes: null, no: ask };
+  return { yes: null, no: null };
+}
+
+function centsLabel(value: number | null): string {
+  return value === null ? "—" : `${value}¢`;
+}
+
+function fold(value: string): string {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+function matchesCategory(hay: string, category: BoardCategory): boolean {
+  if (category === "Tendencia") return true;
+  return KEYWORDS[category].some((word) => hasWord(hay, word));
+}
+
+function hasWord(hay: string, word: string): boolean {
+  if (word.length <= 4) return new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`).test(hay);
+  return hay.includes(word);
+}
+
+function clip(question: string): string {
+  const clean = question.replace(/\s+/g, " ").trim();
+  return clean.length > 78 ? `${clean.slice(0, 76)}…` : clean;
+}
+
+function rateLimited(err: unknown): boolean {
+  const text = err instanceof Error ? err.message : String(err ?? "");
+  return text.includes("saturado") || /\b429\b/.test(text) || /rate limit/i.test(text) || /too many requests/i.test(text);
+}
+
 function message(err: unknown): string {
   return err instanceof Error ? err.message : "No se pudo completar.";
 }

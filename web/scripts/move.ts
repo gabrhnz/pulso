@@ -90,7 +90,7 @@ async function step() {
 }
 
 console.log("mover", maker.publicKey.toBase58());
-for (let i = 0; i < 12; i += 1) {
+for (let i = 0; i < 40; i += 1) {
   try {
     await step();
   } catch (error) {

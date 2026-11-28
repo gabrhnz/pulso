@@ -1,7 +1,8 @@
 "use client";
 
 import { useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
@@ -13,6 +14,7 @@ import {
   cancelOrderIx,
   fetchAdmin,
   fetchMarket,
+  fetchOrders,
   fetchPosition,
   mintSetIx,
   placeOrderIx,
@@ -22,11 +24,56 @@ import {
   sendIx,
   sendKeypair,
   takeOrderIx,
-  watchOrders,
   type MarketAccount,
   type OrderAccount,
   type PositionAccount,
 } from "@/lib/pulso";
+import * as pulso from "@/lib/pulso";
+import "./market.css";
+
+const SLOW = "Devnet está lento. Reintentando.";
+
+type WatchOrders = (market: string, onOrders: (orders: OrderAccount[]) => void) => (() => void) | void;
+
+function subscribeOrders(
+  market: string,
+  onOrders: (orders: OrderAccount[]) => void,
+  onPollError: (err: unknown) => void,
+): () => void {
+  const watch = (pulso as { watchOrders?: WatchOrders }).watchOrders;
+  if (typeof watch === "function") {
+    const stop = watch(market, onOrders);
+    return typeof stop === "function" ? stop : () => undefined;
+  }
+  let stopped = false;
+  const pull = () => {
+    if (stopped) return;
+    fetchOrders(market)
+      .then((orders) => {
+        if (!stopped) onOrders(orders);
+      })
+      .catch((err: unknown) => {
+        if (!stopped) onPollError(err);
+      });
+  };
+  pull();
+  const timer = window.setInterval(pull, 12_000);
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
+  };
+}
+
+function bestBid(orders: OrderAccount[] | null, side: number): number | null {
+  if (!orders) return null;
+  const bids = orders.filter((order) => order.side === side && order.isBid);
+  if (bids.length === 0) return null;
+  return bids.reduce((max, order) => Math.max(max, order.priceCents), bids[0].priceCents);
+}
+
+function centsLabel(value: number | null): string {
+  return value === null ? "—" : `${value}¢`;
+}
 
 export function MarketView({ address }: { address: string }) {
   const wallet = useWallet();
@@ -40,195 +87,330 @@ export function MarketView({ address }: { address: string }) {
   const [isBid, setIsBid] = useState(true);
   const [price, setPrice] = useState(50);
   const [shares, setShares] = useState(20);
-  const [error, setError] = useState("");
+  const [banner, setBanner] = useState("");
+  const [tradeError, setTradeError] = useState("");
+  const [checked, setChecked] = useState(false);
   const [pending, setPending] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => Date.now());
 
   async function refreshAccount() {
-    const [nextMarket, nextAdmin] = await Promise.all([fetchMarket(address), fetchAdmin()]);
-    setMarket(nextMarket);
-    setAdmin(nextAdmin);
-    const owner = readDesk()?.publicKey ?? wallet.publicKey;
-    if (owner) setPosition(await fetchPosition(address, owner));
-    else setPosition(null);
+    try {
+      const [nextMarket, nextAdmin] = await Promise.all([fetchMarket(address), fetchAdmin()]);
+      setMarket(nextMarket);
+      setAdmin(nextAdmin);
+      const local = readDesk()?.publicKey ?? null;
+      setDeskKey(local);
+      const owner = local ?? wallet.publicKey;
+      if (owner && nextMarket) setPosition(await fetchPosition(address, owner));
+      else setPosition(null);
+      setBanner((prev) => (prev === SLOW ? "" : prev));
+      setChecked(true);
+    } catch (err) {
+      setBanner(message(err));
+      setChecked(true);
+    }
   }
 
   useEffect(() => {
-    refreshAccount().catch((err: unknown) => setError(message(err)));
-    const timer = setInterval(() => {
+    refreshAccount().catch((err: unknown) => setBanner(message(err)));
+    const timer = window.setInterval(() => {
       refreshAccount().catch(() => undefined);
     }, 8000);
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [address, wallet.publicKey]);
 
   useEffect(() => {
-    setDeskKey(readDesk()?.publicKey ?? null);
+    const sync = () => setDeskKey(readDesk()?.publicKey ?? null);
+    sync();
+    window.addEventListener("focus", sync);
+    return () => window.removeEventListener("focus", sync);
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
     let previous = new Map<string, string>();
-    return watchOrders(address, (next) => {
-      const changed = new Set<string>();
-      for (const order of next) {
-        const signature = `${order.priceCents}:${order.sharesRemaining}`;
-        if (previous.get(order.address) !== signature) changed.add(order.address);
-      }
-      for (const key of previous.keys()) {
-        if (!next.some((order) => order.address === key)) changed.add(key);
-      }
-      previous = new Map(next.map((order) => [order.address, `${order.priceCents}:${order.sharesRemaining}`]));
-      setOrders(next);
-      setUpdatedAt(Date.now());
-      if (changed.size > 0) {
-        setFlash(changed);
-        window.setTimeout(() => setFlash(new Set()), 700);
-      }
-    });
+    let seeded = false;
+    let flashTimer = 0;
+    const stop = subscribeOrders(
+      address,
+      (next) => {
+        const changed = new Set<string>();
+        for (const order of next) {
+          const signature = `${order.priceCents}:${order.sharesRemaining}`;
+          if (previous.get(order.address) !== signature) changed.add(order.address);
+        }
+        for (const key of previous.keys()) {
+          if (!next.some((order) => order.address === key)) changed.add(key);
+        }
+        previous = new Map(next.map((order) => [order.address, `${order.priceCents}:${order.sharesRemaining}`]));
+        setOrders(next);
+        setUpdatedAt(Date.now());
+        setBanner((prev) => (prev === SLOW ? "" : prev));
+        if (seeded && changed.size > 0) {
+          setFlash(changed);
+          window.clearTimeout(flashTimer);
+          flashTimer = window.setTimeout(() => setFlash(new Set()), 700);
+        }
+        seeded = true;
+      },
+      (err) => setBanner(message(err)),
+    );
+    return () => {
+      stop();
+      window.clearTimeout(flashTimer);
+    };
   }, [address]);
 
-  async function run(instruction: ReturnType<typeof mintSetIx>) {
+  async function run(instruction: TransactionInstruction) {
     const local = readDesk();
     if (!local && (!wallet.publicKey || !wallet.sendTransaction)) return;
     if (!market) return;
     setPending(true);
-    setError("");
+    setTradeError("");
     try {
       if (local) await sendKeypair(local, instruction);
       else await sendIx(wallet, instruction);
       await refreshAccount();
     } catch (err) {
-      setError(message(err));
+      setTradeError(message(err));
     } finally {
       setPending(false);
     }
   }
 
+  function buildIx(make: () => TransactionInstruction) {
+    try {
+      void run(make());
+    } catch (err) {
+      setTradeError(message(err));
+    }
+  }
+
+  const trader = deskKey ?? wallet.publicKey;
+  const yesBid = bestBid(orders, SIDE_YES);
+  const noBid = bestBid(orders, SIDE_NO);
+
   if (!market) {
+    const text = banner || (checked ? "No encontramos ese mercado." : "Cargando el libro…");
     return (
       <Shell rail={<Wire items={wire} />}>
-        <p className="note">{error || "Cargando el libro…"}</p>
+        <div className="pm">
+          <Link className="pm-back" href="/">Mercados</Link>
+          <p className={banner ? "pm-error" : "pm-note"} style={{ marginTop: 16 }}>{text}</p>
+        </div>
       </Shell>
     );
   }
 
   const key = new PublicKey(address);
-  const trader = deskKey ?? wallet.publicKey;
-  const open = market.outcome === 0 && market.closeUnix * 1000 > Date.now();
-  const isAdmin = trader?.toBase58() === admin;
+  const open = market.outcome === 0 && market.closeUnix * 1000 > now;
+  const canResolve = trader?.toBase58() === admin && market.outcome === 0 && market.closeUnix * 1000 <= now;
   const visible = (orders ?? []).filter((order) => order.side === side);
   const bids = visible.filter((order) => order.isBid).sort((a, b) => b.priceCents - a.priceCents);
-  const asks = [...visible.filter((order) => !order.isBid)].sort((a, b) => b.priceCents - a.priceCents);
-  const bestBid = bids[0]?.priceCents ?? 0;
-  const bestAsk = visible.filter((order) => !order.isBid).sort((a, b) => a.priceCents - b.priceCents)[0]?.priceCents ?? 0;
-  const spread = bestBid && bestAsk ? bestAsk - bestBid : null;
+  const asks = visible.filter((order) => !order.isBid).sort((a, b) => b.priceCents - a.priceCents);
+  const bestBidPx = bids[0]?.priceCents ?? 0;
+  const bestAskPx = asks.length ? asks[asks.length - 1].priceCents : 0;
+  const spread = bestBidPx && bestAskPx ? bestAskPx - bestBidPx : null;
   const maxSize = Math.max(1, ...visible.map((order) => Number(order.sharesRemaining)));
-  const age = updatedAt ? Math.max(0, Math.round((now - updatedAt) / 1000)) : null;
+  const age = updatedAt === null ? null : Math.max(0, Math.round((now - updatedAt) / 1000));
+  const yesShares = position?.yesShares ?? 0n;
+  const noShares = position?.noShares ?? 0n;
+  const ticketSide = side === SIDE_YES ? "sí" : "no";
+  const priceOk = Number.isFinite(price) && price >= 1 && price <= 99;
+  const sizeOk = Number.isFinite(shares) && shares >= 1;
 
   return (
     <Shell rail={<Wire items={wire} />}>
-      <header className="desk-head">
-        <div>
-          <p className="live">
-            <span className="live-dot" aria-hidden="true" />
-            Libro en vivo{age === null ? "" : ` · hace ${age}s`} · {closesIn(market.closeUnix)} · {outcomeLabel(market.outcome)}
+      <div className="pm">
+        <Link className="pm-back" href="/">Mercados</Link>
+        <header className="pm-head">
+          <h1 className="pm-title">{market.question}</h1>
+          <p className="pm-meta">
+            <span className="pm-dot" aria-hidden="true" />
+            <span>{outcomeLabel(market.outcome)}</span>
+            <span>·</span>
+            <span>{closesIn(market.closeUnix, now)}</span>
+            <span>·</span>
+            <span>{age === null ? "sincronizando libro" : `libro hace ${age}s`}</span>
           </p>
-          <h1 style={{ fontSize: "clamp(32px, 4vw, 52px)" }}>{market.question}</h1>
-        </div>
-        {trader ? <p className="note">Operas con {shortKey(trader.toBase58())}.</p> : <p className="note">Crea una wallet en Tu cuenta para operar.</p>}
-      </header>
-
-      <div className="actions" style={{ justifyContent: "center", marginBottom: 14 }}>
-        <button className={side === SIDE_YES ? "btn lime" : "btn ghost"} onClick={() => setSide(SIDE_YES)} type="button">Libro sí</button>
-        <button className={side === SIDE_NO ? "btn blue" : "btn ghost"} onClick={() => setSide(SIDE_NO)} type="button">Libro no</button>
-      </div>
-
-      <section className="book-wrap" id="libro">
-        <div className="book" aria-live="polite">
-          <div className="book-head"><span>Precio</span><span>Tamaño</span><span></span></div>
-          {orders === null ? <p className="note" style={{ padding: 12 }}>Cargando órdenes…</p> : null}
-          {asks.map((order) => (
-            <Level key={order.address} order={order} kind="ask" maxSize={maxSize} flash={flash.has(order.address)} mine={trader?.toBase58()} pending={pending} onTake={() => run(takeOrderIx({
-              taker: trader!,
-              maker: new PublicKey(order.owner),
-              market: key,
-              order: new PublicKey(order.address),
-              fillShares: order.sharesRemaining,
-            }))} onCancel={() => trader && run(cancelOrderIx(trader, key, new PublicKey(order.address)))} />
-          ))}
-          <p className="spread">
-            {spread === null ? "Sin cruce todavía" : `Spread ${spread}¢ · compra ${bestBid}¢ · venta ${bestAsk}¢`}
+          <p className="pm-note" style={{ marginTop: 6 }}>
+            {trader ? `Operas con ${shortKey(trader.toBase58())}.` : "Crea una wallet en Tu cuenta para operar."}
           </p>
-          {bids.map((order) => (
-            <Level key={order.address} order={order} kind="bid" maxSize={maxSize} flash={flash.has(order.address)} mine={trader?.toBase58()} pending={pending} onTake={() => run(takeOrderIx({
-              taker: trader!,
-              maker: new PublicKey(order.owner),
-              market: key,
-              order: new PublicKey(order.address),
-              fillShares: order.sharesRemaining,
-            }))} onCancel={() => trader && run(cancelOrderIx(trader, key, new PublicKey(order.address)))} />
-          ))}
-          {orders !== null && visible.length === 0 ? <p className="note" style={{ padding: 12 }}>Este lado no tiene órdenes. Deja la primera.</p> : null}
+        </header>
+
+        {banner ? <p className="pm-error" style={{ marginBottom: 12 }}>{banner}</p> : null}
+
+        <div className="pm-outcomes">
+          <button
+            className={side === SIDE_YES ? "pm-outcome yes is-on" : "pm-outcome yes"}
+            aria-pressed={side === SIDE_YES}
+            onClick={() => setSide(SIDE_YES)}
+            type="button"
+          >
+            <span>Sí</span>
+            <b>{centsLabel(yesBid)}</b>
+          </button>
+          <button
+            className={side === SIDE_NO ? "pm-outcome no is-on" : "pm-outcome no"}
+            aria-pressed={side === SIDE_NO}
+            onClick={() => setSide(SIDE_NO)}
+            type="button"
+          >
+            <span>No</span>
+            <b>{centsLabel(noBid)}</b>
+          </button>
         </div>
 
-        <aside className="card">
-          <p className="note">{isBid ? "Comprar" : "Vender"} {side === SIDE_YES ? "sí" : "no"}</p>
-          <div className="actions" style={{ margin: "12px 0" }}>
-            <button className={isBid ? "btn lime" : "btn ghost"} onClick={() => setIsBid(true)} type="button">Comprar</button>
-            <button className={!isBid ? "btn blue" : "btn ghost"} onClick={() => setIsBid(false)} type="button">Vender</button>
-          </div>
-          {open ? (
-            <>
-              <label>
-                Precio, centavos
-                <input type="number" min={1} max={99} value={price} onChange={(event) => setPrice(Number(event.target.value))} />
-              </label>
-              <label>
-                Contratos
-                <input type="number" min={1} value={shares} onChange={(event) => setShares(Number(event.target.value))} />
-              </label>
-              <p className="note">
-                {isBid
-                  ? `Bloquea ${sol(quoteLamports(BigInt(shares || 0), price))} SOL.`
-                  : "Vender usa contratos que ya tienes. Emite un par si te faltan."}
-              </p>
-              <div className="actions">
-                <button className="btn" disabled={pending || !trader} onClick={() => trader && run(placeOrderIx({
-                  owner: trader,
-                  market: key,
-                  orderId: market.nextOrderId,
-                  side,
-                  isBid,
-                  priceCents: price,
-                  shares: BigInt(shares),
-                }))} type="button">
-                  {pending ? "Firmando…" : "Poner en el libro"}
-                </button>
-                <button className="btn ghost" disabled={pending || !trader} onClick={() => trader && run(mintSetIx(trader, key, 100n))} type="button">
-                  Emitir 100 pares
-                </button>
-              </div>
-            </>
-          ) : <p className="note">Este mercado ya no toma órdenes.</p>}
-          {position ? <p className="note">Tienes {position.yesShares.toString()} sí y {position.noShares.toString()} no.</p> : null}
-          {isAdmin && market.outcome === 0 && market.closeUnix * 1000 <= Date.now() ? (
-            <div className="actions">
-              <button className="btn lime" disabled={pending || !trader} onClick={() => trader && run(resolveIx(trader, key, 1))} type="button">Resolver sí</button>
-              <button className="btn blue" disabled={pending || !trader} onClick={() => trader && run(resolveIx(trader, key, 2))} type="button">Resolver no</button>
+        <div className="pm-grid">
+          <section className="pm-book" aria-label="Libro en vivo">
+            <div className="pm-book-top">
+              <h2>Libro {ticketSide}</h2>
+              <span className="pm-note">{orders === null ? "Cargando…" : `${visible.length} órdenes`}</span>
             </div>
-          ) : null}
-          {market.outcome !== 0 && trader ? (
-            <button className="btn" disabled={pending || !trader} onClick={() => trader && run(redeemIx(trader, key))} type="button">Cobrar</button>
-          ) : null}
-          {error ? <p className="error">{error}</p> : null}
-        </aside>
-      </section>
+            <div className="pm-book-head">
+              <span>Precio</span>
+              <span>Tamaño</span>
+              <span></span>
+            </div>
+            <div className="pm-book-body" aria-live="polite">
+              {orders === null ? <p className="pm-note pm-empty">Cargando órdenes…</p> : null}
+              {asks.map((order) => (
+                <Level
+                  key={order.address}
+                  order={order}
+                  kind="ask"
+                  maxSize={maxSize}
+                  flash={flash.has(order.address)}
+                  mine={trader?.toBase58()}
+                  pending={pending}
+                  onTake={() => trader && buildIx(() => takeOrderIx({
+                    taker: trader,
+                    maker: new PublicKey(order.owner),
+                    market: key,
+                    order: new PublicKey(order.address),
+                    fillShares: order.sharesRemaining,
+                  }))}
+                  onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
+                />
+              ))}
+              <p className="pm-spread">
+                {spread === null ? "Sin cruce" : `Spread ${spread}¢`}
+                {bestBidPx && bestAskPx ? <span>compra {bestBidPx}¢ · venta {bestAskPx}¢</span> : null}
+              </p>
+              {bids.map((order) => (
+                <Level
+                  key={order.address}
+                  order={order}
+                  kind="bid"
+                  maxSize={maxSize}
+                  flash={flash.has(order.address)}
+                  mine={trader?.toBase58()}
+                  pending={pending}
+                  onTake={() => trader && buildIx(() => takeOrderIx({
+                    taker: trader,
+                    maker: new PublicKey(order.owner),
+                    market: key,
+                    order: new PublicKey(order.address),
+                    fillShares: order.sharesRemaining,
+                  }))}
+                  onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
+                />
+              ))}
+              {orders !== null && visible.length === 0 ? (
+                <p className="pm-note pm-empty">Este lado no tiene órdenes.</p>
+              ) : null}
+            </div>
+          </section>
+
+          <aside className="pm-ticket">
+            <div className="pm-ticket-top">
+              <h2>{isBid ? "Comprar" : "Vender"} {ticketSide}</h2>
+            </div>
+            <div className="pm-seg" role="group" aria-label="Compra o venta">
+              <button className={isBid ? "is-on yes" : ""} onClick={() => setIsBid(true)} type="button">Comprar</button>
+              <button className={!isBid ? "is-on no" : ""} onClick={() => setIsBid(false)} type="button">Vender</button>
+            </div>
+            {open ? (
+              <>
+                <label>
+                  Precio (¢)
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    step={1}
+                    value={price}
+                    onChange={(event) => setPrice(Number(event.target.value))}
+                  />
+                </label>
+                <label>
+                  Tamaño
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={shares}
+                    onChange={(event) => setShares(Number(event.target.value))}
+                  />
+                </label>
+                <p className="pm-note">
+                  {isBid
+                    ? `Bloquea ${sol(quoteLamports(BigInt(sizeOk ? Math.floor(shares) : 0), priceOk ? Math.floor(price) : 0))} SOL.`
+                    : "Vender usa contratos que ya tienes."}
+                </p>
+                <div className="pm-actions">
+                  <button
+                    className={isBid ? "pm-btn pm-btn-yes" : "pm-btn pm-btn-no"}
+                    disabled={pending || !trader || !priceOk || !sizeOk}
+                    onClick={() => trader && buildIx(() => placeOrderIx({
+                      owner: trader,
+                      market: key,
+                      orderId: market.nextOrderId,
+                      side,
+                      isBid,
+                      priceCents: Math.floor(price),
+                      shares: BigInt(Math.floor(shares)),
+                    }))}
+                    type="button"
+                  >
+                    {pending ? "Firmando…" : "Poner en el libro"}
+                  </button>
+                  <button
+                    className="pm-btn pm-btn-ghost"
+                    disabled={pending || !trader}
+                    onClick={() => trader && buildIx(() => mintSetIx(trader, key, 100n))}
+                    type="button"
+                  >
+                    Emitir 100 pares
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="pm-note">Este mercado ya no toma órdenes.</p>
+            )}
+            <p className="pm-pos">
+              <span>Posición</span>
+              <span><b className="pm-yes">{yesShares.toString()} sí</b> · <b className="pm-no">{noShares.toString()} no</b></span>
+            </p>
+            {canResolve && trader ? (
+              <div className="pm-resolve">
+                <button className="pm-btn pm-btn-yes" disabled={pending} onClick={() => buildIx(() => resolveIx(trader, key, 1))} type="button">Resolver sí</button>
+                <button className="pm-btn pm-btn-no" disabled={pending} onClick={() => buildIx(() => resolveIx(trader, key, 2))} type="button">Resolver no</button>
+              </div>
+            ) : null}
+            {market.outcome !== 0 && trader ? (
+              <button className="pm-btn pm-btn-ghost" disabled={pending} onClick={() => buildIx(() => redeemIx(trader, key))} type="button">Cobrar</button>
+            ) : null}
+            {tradeError ? <p className="pm-error">{tradeError}</p> : null}
+          </aside>
+        </div>
+      </div>
     </Shell>
   );
 }
@@ -252,21 +434,46 @@ function Level({
   onTake: () => void;
   onCancel: () => void;
 }) {
-  const fill = Math.max(12, Math.round((Number(order.sharesRemaining) / maxSize) * 100));
+  const fill = Math.max(8, Math.round((Number(order.sharesRemaining) / maxSize) * 100));
+  const owned = mine === order.owner;
   return (
-    <div className={`level ${kind} ${flash ? "flash" : ""}`} style={{ ["--fill" as string]: `${fill}%` }}>
-      <span>{order.priceCents}¢</span>
-      <span>{order.sharesRemaining.toString()} · {shortKey(order.owner)}</span>
-      {mine === order.owner ? (
-        <button className="btn ghost" disabled={pending} onClick={onCancel} type="button">Cancelar</button>
+    <div className={`pm-level ${kind} ${flash ? "is-flash" : ""} ${owned ? "is-mine" : ""}`}>
+      <span className="pm-depth" style={{ width: `${fill}%` }} />
+      <span className="pm-px">{order.priceCents}¢</span>
+      <span className="pm-sz" title={order.owner}>{order.sharesRemaining.toString()} · {shortKey(order.owner)}</span>
+      {owned ? (
+        <button className="pm-mini cancel" disabled={pending} onClick={onCancel} type="button">Cancelar</button>
       ) : (
-        <button className="btn" disabled={pending || !mine} onClick={onTake} type="button">Tomar</button>
+        <button className="pm-mini take" disabled={pending || !mine} onClick={onTake} type="button">Tomar</button>
       )}
     </div>
   );
 }
 
 function message(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return "No se pudo completar.";
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes("429") ||
+    lower.includes("rate limit") ||
+    lower.includes("too many request") ||
+    lower.includes("-32429")
+  ) {
+    return SLOW;
+  }
+  if (lower.includes("user rejected") || lower.includes("user denied") || lower.includes("rejected the request")) {
+    return "Firma cancelada.";
+  }
+  if (
+    raw.includes("{") ||
+    lower.includes("jsonrpc") ||
+    lower.includes("json-rpc") ||
+    lower.includes("instructionerror") ||
+    lower.includes("sendtransactionerror") ||
+    lower.includes("failed to get") ||
+    raw.length > 180
+  ) {
+    return "No se pudo completar. Intenta de nuevo.";
+  }
+  return raw || "No se pudo completar.";
 }
