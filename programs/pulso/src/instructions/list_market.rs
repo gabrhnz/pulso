@@ -1,9 +1,11 @@
 use anchor_lang::prelude::*;
 use anchor_lang::system_program::{self, Transfer};
+use anchor_spl::token::{Token, TokenAccount};
 
 use crate::constants::*;
 use crate::error::ErrorCode;
-use crate::state::{Config, Market, Proposal};
+use crate::state::{Config, Cutover, Market, Proposal};
+use crate::usdc::{USDC_MINT, USDC_VAULT_SEED};
 
 #[derive(Accounts)]
 pub struct ListMarket<'info> {
@@ -24,6 +26,26 @@ pub struct ListMarket<'info> {
     #[account(mut, seeds = [VAULT_SEED, market.key().as_ref()], bump)]
     /// CHECK: SOL vault PDA, funded with the rent reserve below.
     pub vault: UncheckedAccount<'info>,
+    #[account(mut, address = USDC_MINT)]
+    pub usdc_mint: Account<'info, anchor_spl::token::Mint>,
+    #[account(
+        init,
+        payer = admin,
+        seeds = [USDC_VAULT_SEED, market.key().as_ref()],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = market
+    )]
+    pub usdc_vault: Account<'info, TokenAccount>,
+    #[account(
+        init,
+        payer = admin,
+        space = 8 + Cutover::INIT_SPACE,
+        seeds = [CUTOVER_SEED, market.key().as_ref()],
+        bump
+    )]
+    pub cutover: Account<'info, Cutover>,
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
@@ -59,6 +81,9 @@ pub fn handler(ctx: Context<ListMarket>) -> Result<()> {
     market.bid_escrow = 0;
     market.outstanding = 0;
     market.next_order_id = 0;
+
+    ctx.accounts.cutover.first_usdc_order = 0;
+    ctx.accounts.cutover.bump = ctx.bumps.cutover;
 
     proposal.status = PROPOSAL_LISTED;
     proposal.market = market.key();

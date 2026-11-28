@@ -1,6 +1,8 @@
 pub mod cancel_order;
 pub mod init_config;
 pub mod list_market;
+pub mod open_usdc;
+pub mod retire_sol_bid;
 pub mod merge_set;
 pub mod mint_set;
 pub mod place_order;
@@ -12,6 +14,8 @@ pub mod take_order;
 pub use cancel_order::CancelOrder;
 pub use init_config::InitConfig;
 pub use list_market::ListMarket;
+pub use open_usdc::OpenUsdc;
+pub use retire_sol_bid::RetireSolBid;
 pub use merge_set::MergeSet;
 pub use mint_set::MintSet;
 pub use place_order::PlaceOrder;

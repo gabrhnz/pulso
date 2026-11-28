@@ -11,5 +11,6 @@ test-ledger
 **/.env
 **/.env.local
 web/.next
+web/tsconfig.tsbuildinfo
 .vercel
 **/.vercel

@@ -28,6 +28,17 @@
   padding: 2px 0 0;
 }
 
+.pm-pnl { display: grid; gap: 6px; margin: 10px 0; }
+.pm-pnl div { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.pm-pnl dt { color: var(--pm-muted); }
+.pm-pnl dd { margin: 0; font-family: var(--font-mono), monospace; }
+.pm-comments { margin-top: 16px; padding: 14px; border: 1px solid var(--pm-line); border-radius: 16px; background: #10141c; }
+.pm-comments h2 { margin: 0 0 10px; font-size: 16px; }
+.pm-comments form { display: flex; gap: 8px; }
+.pm-comments input { flex: 1; }
+.pm-comments ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.pm-comments li { border-top: 1px solid var(--pm-line); padding-top: 8px; }
+.pm-comments span { margin-left: 8px; color: var(--pm-muted); font-size: 12px; }
 .pm-text {
   display: block;
   margin-top: 8px;
@@ -131,24 +142,34 @@
 
 .pm-desk {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(210px, 280px);
-  align-items: stretch;
-  min-height: 560px;
-  background: #161b22;
-  border: 1px solid var(--pm-line);
-  border-radius: 12px;
-  overflow: hidden;
+  grid-template-columns: minmax(0, 1.45fr) minmax(280px, 380px);
+  grid-template-areas:
+    "chart ticket"
+    "book book";
+  gap: 14px;
+  align-items: start;
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
 }
+.pm-price { grid-area: chart; }
+.pm-ticket { grid-area: ticket; }
+.pm-book { grid-area: book; }
+.pm-split-book { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pm-split-book h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--pm-muted); }
+@media (max-width: 700px) { .pm-split-book { grid-template-columns: 1fr; } }
 
 .pm-col {
   min-width: 0;
-  padding: 12px 14px 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  background: #161b22;
+  border: 1px solid var(--pm-line);
+  border-radius: 16px;
 }
-
-.pm-col + .pm-col { border-left: 1px solid var(--pm-line); }
 
 .pm-col-top {
   display: flex;
@@ -335,7 +356,25 @@
   border-bottom-color: var(--pm-no);
 }
 
+.pm-order { display: grid; gap: 10px; }
+.pm-order > div { display: grid; grid-template-columns: 84px 1fr; gap: 8px; align-items: center; }
+.pm-order > div > span { color: var(--pm-muted); font-size: 12px; }
+.pm-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--pm-line); border-radius: 10px; }
+.pm-seg button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pm-dim);
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pm-seg button.is-on.buy { color: var(--pm-yes); background: #13241c; }
+.pm-seg button.is-on.sell { color: var(--pm-no); background: #2a1518; }
+
 .pm-size { display: grid; gap: 6px; }
+.pm-size input { width: 100%; }
 
 .pm-size > span {
   font-size: 11px;
@@ -527,8 +566,13 @@
 .pm-create { justify-self: start; min-width: 180px; }
 
 @media (max-width: 980px) {
-  .pm-desk { grid-template-columns: 1fr; min-height: 0; }
-  .pm-col + .pm-col { border-left: 0; border-top: 1px solid var(--pm-line); }
+  .pm-desk {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "chart"
+      "ticket"
+      "book";
+  }
   .pm-ladder { min-height: 320px; }
   .pm-price .spark svg { min-height: 220px; }
 }

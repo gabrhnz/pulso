@@ -3,6 +3,7 @@ pub mod error;
 pub mod instructions;
 pub mod math;
 pub mod state;
+pub mod usdc;
 
 use anchor_lang::prelude::*;
 
@@ -16,6 +17,10 @@ pub use instructions::init_config::__client_accounts_init_config;
 pub use instructions::init_config::__cpi_client_accounts_init_config;
 pub use instructions::list_market::__client_accounts_list_market;
 pub use instructions::list_market::__cpi_client_accounts_list_market;
+pub use instructions::open_usdc::__client_accounts_open_usdc;
+pub use instructions::open_usdc::__cpi_client_accounts_open_usdc;
+pub use instructions::retire_sol_bid::__client_accounts_retire_sol_bid;
+pub use instructions::retire_sol_bid::__cpi_client_accounts_retire_sol_bid;
 pub use instructions::merge_set::__client_accounts_merge_set;
 pub use instructions::merge_set::__cpi_client_accounts_merge_set;
 pub use instructions::mint_set::__client_accounts_mint_set;
@@ -56,6 +61,14 @@ pub mod pulso {
 
     pub fn list_market(ctx: Context<ListMarket>) -> Result<()> {
         instructions::list_market::handler(ctx)
+    }
+
+    pub fn open_usdc(ctx: Context<OpenUsdc>) -> Result<()> {
+        instructions::open_usdc::handler(ctx)
+    }
+
+    pub fn retire_sol_bid(ctx: Context<RetireSolBid>) -> Result<()> {
+        instructions::retire_sol_bid::handler(ctx)
     }
 
     pub fn mint_set(ctx: Context<MintSet>, shares: u64) -> Result<()> {

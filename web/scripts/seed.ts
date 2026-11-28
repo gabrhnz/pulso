@@ -18,13 +18,13 @@ const payer = Keypair.fromSecretKey(
   Uint8Array.from(JSON.parse(readFileSync(`${homedir()}/.config/solana/id.json`, "utf8"))),
 );
 
-async function send(instruction: ReturnType<typeof initConfigIx>) {
+async function send(instruction: ReturnType<typeof initConfigIx> | ReturnType<typeof mintSetIx>) {
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
   const tx = new Transaction({
     feePayer: payer.publicKey,
     blockhash,
     lastValidBlockHeight,
-  }).add(instruction);
+  }).add(...(Array.isArray(instruction) ? instruction : [instruction]));
   tx.sign(payer);
   const signature = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false });
   for (let attempt = 0; attempt < 40; attempt += 1) {

@@ -166,7 +166,10 @@ async function positionShares(market: PublicKey): Promise<{ yes: bigint; no: big
   return { yes: view.getBigUint64(base, true), no: view.getBigUint64(base + 8, true) };
 }
 
-async function submit(ix: TransactionInstruction, landed: () => Promise<boolean>): Promise<void> {
+async function submit(
+  ix: TransactionInstruction | TransactionInstruction[],
+  landed: () => Promise<boolean>,
+): Promise<void> {
   let last = "transaction failed";
   for (let attempt = 0; attempt < 5; attempt += 1) {
     if (attempt > 0 && (await landed())) return;
@@ -176,7 +179,7 @@ async function submit(ix: TransactionInstruction, landed: () => Promise<boolean>
         feePayer: payer.publicKey,
         blockhash,
         lastValidBlockHeight,
-      }).add(ix);
+      }).add(...(Array.isArray(ix) ? ix : [ix]));
       tx.sign(payer);
       const signature = await write.sendRawTransaction(tx.serialize(), {
         skipPreflight: false,

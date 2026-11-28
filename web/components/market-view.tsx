@@ -37,22 +37,27 @@ import "./market.css";
 
 const SLOW = "Devnet está lento. Reintentando.";
 
-type WatchOrders = (market: string, onOrders: (orders: OrderAccount[]) => void) => (() => void) | void;
+type WatchOrders = (
+  market: string,
+  onOrders: (orders: OrderAccount[]) => void,
+  owner?: PublicKey | null,
+) => (() => void) | void;
 
 function subscribeOrders(
   market: string,
+  owner: PublicKey | null,
   onOrders: (orders: OrderAccount[]) => void,
   onPollError: (err: unknown) => void,
 ): () => void {
   const watch = (pulso as { watchOrders?: WatchOrders }).watchOrders;
   if (typeof watch === "function") {
-    const stop = watch(market, onOrders);
+    const stop = watch(market, onOrders, owner);
     return typeof stop === "function" ? stop : () => undefined;
   }
   let stopped = false;
   const pull = () => {
     if (stopped) return;
-    fetchOrders(market)
+    fetchOrders(market, owner)
       .then((orders) => {
         if (!stopped) onOrders(orders);
       })
@@ -90,7 +95,7 @@ export function MarketView({ address }: { address: string }) {
   const [isBid, setIsBid] = useState(true);
   const [mode, setMode] = useState<"market" | "limit">("market");
   const [price, setPrice] = useState(50);
-  const [shares, setShares] = useState(20);
+  const [shares, setShares] = useState(10);
   const [banner, setBanner] = useState("");
   const [tradeError, setTradeError] = useState("");
   const [checked, setChecked] = useState(false);
@@ -143,6 +148,7 @@ export function MarketView({ address }: { address: string }) {
     let flashTimer = 0;
     const stop = subscribeOrders(
       address,
+      wallet.publicKey,
       (next) => {
         const changed = new Set<string>();
         for (const order of next) {
@@ -172,9 +178,9 @@ export function MarketView({ address }: { address: string }) {
       stop();
       window.clearTimeout(flashTimer);
     };
-  }, [address]);
+  }, [address, wallet.publicKey]);
 
-  async function run(instruction: TransactionInstruction) {
+  async function run(instruction: TransactionInstruction | TransactionInstruction[]) {
     const local = readDesk();
     if (!local && (!wallet.publicKey || !wallet.sendTransaction)) return;
     if (!market) return;
@@ -191,7 +197,7 @@ export function MarketView({ address }: { address: string }) {
     }
   }
 
-  function buildIx(make: () => TransactionInstruction) {
+  function buildIx(make: () => TransactionInstruction | TransactionInstruction[]) {
     try {
       void run(make());
     } catch (err) {
@@ -233,9 +239,9 @@ export function MarketView({ address }: { address: string }) {
   const bookPrice = isBid ? bestAskPx : bestBidPx;
   const tradePrice = mode === "market" ? bookPrice : Math.floor(price);
   const priceOk = mode === "market" ? bookPrice > 0 : Number.isFinite(price) && price >= 1 && price <= 99;
-  const sizeOk = Number.isFinite(shares) && shares >= 1;
-  const budget = sizeOk ? Math.floor(shares) : 0;
-  const contracts = tradePrice > 0 ? Math.max(1, Math.floor((budget * 100) / tradePrice)) : 0;
+  const budget = Number.isFinite(shares) && shares > 0 ? shares : 0;
+  const contracts = tradePrice > 0 ? Math.floor((budget * 100) / tradePrice) : 0;
+  const sizeOk = contracts >= 1;
   const shareCount = BigInt(contracts);
   const cost = priceOk ? quoteLamports(shareCount, tradePrice) : 0n;
   const payout = shareCount * SHARE_LAMPORTS;
@@ -365,13 +371,21 @@ export function MarketView({ address }: { address: string }) {
           </section>
 
           <aside className="pm-col pm-ticket">
-            <div className="pm-text-tabs" role="tablist" aria-label="Comprar o vender">
-              <button type="button" role="tab" aria-selected={isBid} className={isBid ? "is-on buy" : ""} onClick={() => setIsBid(true)}>Comprar</button>
-              <button type="button" role="tab" aria-selected={!isBid} className={!isBid ? "is-on sell" : ""} onClick={() => setIsBid(false)}>Vender</button>
-            </div>
-            <div className="pm-text-tabs" role="tablist" aria-label="Tipo de orden">
-              <button type="button" role="tab" aria-selected={mode === "market"} className={mode === "market" ? "is-on buy" : ""} onClick={() => setMode("market")}>Mercado</button>
-              <button type="button" role="tab" aria-selected={mode === "limit"} className={mode === "limit" ? "is-on buy" : ""} onClick={() => setMode("limit")}>Límite</button>
+            <div className="pm-order">
+              <div>
+                <span>Orden</span>
+                <div className="pm-seg" role="tablist" aria-label="Compra o venta">
+                  <button type="button" role="tab" aria-selected={isBid} className={isBid ? "is-on buy" : ""} onClick={() => setIsBid(true)}>Compra</button>
+                  <button type="button" role="tab" aria-selected={!isBid} className={!isBid ? "is-on sell" : ""} onClick={() => setIsBid(false)}>Venta</button>
+                </div>
+              </div>
+              <div>
+                <span>Modalidad</span>
+                <div className="pm-seg" role="tablist" aria-label="Mercado o límite">
+                  <button type="button" role="tab" aria-selected={mode === "market"} className={mode === "market" ? "is-on buy" : ""} onClick={() => setMode("market")}>Mercado</button>
+                  <button type="button" role="tab" aria-selected={mode === "limit"} className={mode === "limit" ? "is-on buy" : ""} onClick={() => setMode("limit")}>Límite</button>
+                </div>
+              </div>
             </div>
             {open ? (
               <>
@@ -383,14 +397,23 @@ export function MarketView({ address }: { address: string }) {
                 ) : (
                   <p className="pm-note">Precio del libro: {bookPrice ? `${bookPrice}¢` : "sin liquidez en ese lado"}.</p>
                 )}
-                <div className="pm-size">
-                  <span>USDC</span>
-                  <div className="pm-chips" role="group" aria-label="Monto en USDC">
-                    {sizes.map((size) => (
-                      <button key={size} type="button" className={shares === size ? "pm-chip is-on" : "pm-chip"} aria-pressed={shares === size} onClick={() => setShares(size)}>${size}</button>
-                    ))}
-                  </div>
+                <label className="pm-size">
+                  USDC
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0.01}
+                    step={0.01}
+                    value={Number.isFinite(shares) ? shares : ""}
+                    onChange={(event) => setShares(event.target.value === "" ? Number.NaN : Number(event.target.value))}
+                  />
+                </label>
+                <div className="pm-chips" role="group" aria-label="Atajos de USDC">
+                  {sizes.map((size) => (
+                    <button key={size} type="button" className={shares === size ? "pm-chip is-on" : "pm-chip"} aria-pressed={shares === size} onClick={() => setShares(size)}>{size}</button>
+                  ))}
                 </div>
+                {priceOk && budget > 0 && !sizeOk ? <p className="pm-note">Ese monto no alcanza para un contrato.</p> : null}
                 <dl className="pm-pnl">
                   <div><dt>Contratos</dt><dd>{contracts.toString()}</dd></div>
                   <div><dt>Precio</dt><dd>{priceOk ? `${tradePrice}¢` : "—"}</dd></div>

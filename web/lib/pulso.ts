@@ -1,13 +1,17 @@
 import { sha256 } from "@noble/hashes/sha256";
 import {
+  ComputeBudgetProgram,
   Connection,
   PublicKey,
   SystemProgram,
   Transaction,
   TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
   type AccountMeta,
 } from "@solana/web3.js";
-import { fallbackBoard, fallbackMarket, fallbackOrders } from "./board-fallback";
+import { fallbackBoard, fallbackMarket } from "./board-fallback";
+import { createUsdcAtaIx, DEVNET_USDC_MINT, TOKEN_PROGRAM, usdcAccount } from "./usdc";
 
 export const PROGRAM_ID = new PublicKey(
   "4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x",
@@ -74,7 +78,14 @@ const IX = {
   takeOrder: disc("global:take_order"),
   resolve: disc("global:resolve"),
   redeem: disc("global:redeem"),
+  openUsdc: disc("global:open_usdc"),
+  retireSolBid: disc("global:retire_sol_bid"),
 };
+
+const BOOK_MAKERS = [
+  new PublicKey("4VdTuNfKbFrX1RWNVZH9rnBxvuKtjpd8p7XT91LMh3YQ"),
+  new PublicKey("8Viv74WtFi2HpAU6J4UDoYaT9NNn9nMQmAMZEA2ZzG3c"),
+];
 
 const MARKET_DISC = disc("account:Market");
 const PROPOSAL_DISC = disc("account:Proposal");
@@ -107,6 +118,46 @@ export function vaultPda(market: PublicKey): PublicKey {
     [Buffer.from("vault"), market.toBuffer()],
     PROGRAM_ID,
   )[0];
+}
+
+export function usdcVaultPda(market: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("usdc"), market.toBuffer()],
+    PROGRAM_ID,
+  )[0];
+}
+
+export function cutoverPda(market: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("cutover"), market.toBuffer()],
+    PROGRAM_ID,
+  )[0];
+}
+
+function writable(pubkey: PublicKey, signer = false): AccountMeta {
+  return { pubkey, isSigner: signer, isWritable: true };
+}
+
+function readonly(pubkey: PublicKey): AccountMeta {
+  return { pubkey, isSigner: false, isWritable: false };
+}
+
+function ataIxs(payer: PublicKey, owners: PublicKey[]): TransactionInstruction[] {
+  const seen = new Set<string>();
+  const ixs: TransactionInstruction[] = [];
+  for (const owner of owners) {
+    const id = owner.toBase58();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ixs.push(createUsdcAtaIx(payer, owner));
+  }
+  return ixs;
+}
+
+export type Instructions = TransactionInstruction | TransactionInstruction[];
+
+export function asInstructions(instruction: Instructions): TransactionInstruction[] {
+  return Array.isArray(instruction) ? instruction : [instruction];
 }
 
 export function positionPda(market: PublicKey, owner: PublicKey): PublicKey {
@@ -183,14 +234,55 @@ export function listMarketIx(admin: PublicKey, proposal: PublicKey): Transaction
   const market = marketPda(proposal);
   return ix(
     [
-      { pubkey: admin, isSigner: true, isWritable: true },
-      { pubkey: configPda(), isSigner: false, isWritable: false },
-      { pubkey: proposal, isSigner: false, isWritable: true },
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: vaultPda(market), isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      writable(admin, true),
+      readonly(configPda()),
+      writable(proposal),
+      writable(market),
+      writable(vaultPda(market)),
+      writable(DEVNET_USDC_MINT),
+      writable(usdcVaultPda(market)),
+      writable(cutoverPda(market)),
+      readonly(TOKEN_PROGRAM),
+      readonly(SystemProgram.programId),
     ],
     Buffer.from(IX.listMarket),
+  );
+}
+
+export function openUsdcIx(admin: PublicKey, market: PublicKey): TransactionInstruction {
+  return ix(
+    [
+      writable(admin, true),
+      readonly(configPda()),
+      readonly(market),
+      writable(DEVNET_USDC_MINT),
+      writable(usdcVaultPda(market)),
+      writable(cutoverPda(market)),
+      readonly(TOKEN_PROGRAM),
+      readonly(SystemProgram.programId),
+    ],
+    Buffer.from(IX.openUsdc),
+  );
+}
+
+export function retireSolBidIx(args: {
+  authority: PublicKey;
+  market: PublicKey;
+  order: PublicKey;
+  owner: PublicKey;
+}): TransactionInstruction {
+  return ix(
+    [
+      writable(args.authority, true),
+      readonly(configPda()),
+      writable(args.market),
+      writable(vaultPda(args.market)),
+      writable(args.order),
+      writable(args.owner),
+      readonly(cutoverPda(args.market)),
+      readonly(SystemProgram.programId),
+    ],
+    Buffer.from(IX.retireSolBid),
   );
 }
 
@@ -198,17 +290,24 @@ export function mintSetIx(
   trader: PublicKey,
   market: PublicKey,
   shares: bigint,
-): TransactionInstruction {
-  return ix(
-    [
-      { pubkey: trader, isSigner: true, isWritable: true },
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: vaultPda(market), isSigner: false, isWritable: true },
-      { pubkey: positionPda(market, trader), isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    ],
-    Buffer.concat([Buffer.from(IX.mintSet), u64(shares)]),
-  );
+): TransactionInstruction[] {
+  return [
+    ...ataIxs(trader, [trader]),
+    ix(
+      [
+        writable(trader, true),
+        writable(market),
+        writable(vaultPda(market)),
+        writable(DEVNET_USDC_MINT),
+        writable(usdcAccount(trader)),
+        writable(usdcVaultPda(market)),
+        readonly(TOKEN_PROGRAM),
+        writable(positionPda(market, trader)),
+        readonly(SystemProgram.programId),
+      ],
+      Buffer.concat([Buffer.from(IX.mintSet), u64(shares)]),
+    ),
+  ];
 }
 
 export function placeOrderIx(args: {
@@ -219,45 +318,56 @@ export function placeOrderIx(args: {
   isBid: boolean;
   priceCents: number;
   shares: bigint;
-}): TransactionInstruction {
-  return ix(
-    [
-      { pubkey: args.owner, isSigner: true, isWritable: true },
-      { pubkey: args.market, isSigner: false, isWritable: true },
-      { pubkey: vaultPda(args.market), isSigner: false, isWritable: true },
-      {
-        pubkey: orderPda(args.market, args.owner, args.orderId),
-        isSigner: false,
-        isWritable: true,
-      },
-      { pubkey: positionPda(args.market, args.owner), isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    ],
-    Buffer.concat([
-      Buffer.from(IX.placeOrder),
-      u64(args.orderId),
-      Buffer.from([args.side, args.isBid ? 1 : 0, args.priceCents]),
-      u64(args.shares),
-    ]),
-  );
+}): TransactionInstruction[] {
+  return [
+    ...ataIxs(args.owner, [args.owner]),
+    ix(
+      [
+        writable(args.owner, true),
+        writable(args.market),
+        writable(vaultPda(args.market)),
+        writable(orderPda(args.market, args.owner, args.orderId)),
+        writable(positionPda(args.market, args.owner)),
+        writable(DEVNET_USDC_MINT),
+        writable(usdcAccount(args.owner)),
+        writable(usdcVaultPda(args.market)),
+        readonly(TOKEN_PROGRAM),
+        readonly(SystemProgram.programId),
+      ],
+      Buffer.concat([
+        Buffer.from(IX.placeOrder),
+        u64(args.orderId),
+        Buffer.from([args.side, args.isBid ? 1 : 0, args.priceCents]),
+        u64(args.shares),
+      ]),
+    ),
+  ];
 }
 
 export function cancelOrderIx(
   owner: PublicKey,
   market: PublicKey,
   order: PublicKey,
-): TransactionInstruction {
-  return ix(
-    [
-      { pubkey: owner, isSigner: true, isWritable: true },
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: vaultPda(market), isSigner: false, isWritable: true },
-      { pubkey: order, isSigner: false, isWritable: true },
-      { pubkey: positionPda(market, owner), isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    ],
-    Buffer.from(IX.cancelOrder),
-  );
+): TransactionInstruction[] {
+  return [
+    ...ataIxs(owner, [owner]),
+    ix(
+      [
+        writable(owner, true),
+        writable(market),
+        writable(vaultPda(market)),
+        writable(order),
+        writable(positionPda(market, owner)),
+        writable(DEVNET_USDC_MINT),
+        writable(usdcAccount(owner)),
+        writable(usdcVaultPda(market)),
+        readonly(cutoverPda(market)),
+        readonly(TOKEN_PROGRAM),
+        readonly(SystemProgram.programId),
+      ],
+      Buffer.from(IX.cancelOrder),
+    ),
+  ];
 }
 
 export function takeOrderIx(args: {
@@ -266,20 +376,29 @@ export function takeOrderIx(args: {
   market: PublicKey;
   order: PublicKey;
   fillShares: bigint;
-}): TransactionInstruction {
-  return ix(
-    [
-      { pubkey: args.taker, isSigner: true, isWritable: true },
-      { pubkey: args.maker, isSigner: false, isWritable: true },
-      { pubkey: args.market, isSigner: false, isWritable: true },
-      { pubkey: vaultPda(args.market), isSigner: false, isWritable: true },
-      { pubkey: args.order, isSigner: false, isWritable: true },
-      { pubkey: positionPda(args.market, args.taker), isSigner: false, isWritable: true },
-      { pubkey: positionPda(args.market, args.maker), isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    ],
-    Buffer.concat([Buffer.from(IX.takeOrder), u64(args.fillShares)]),
-  );
+}): TransactionInstruction[] {
+  return [
+    ...ataIxs(args.taker, [args.taker, args.maker]),
+    ix(
+      [
+        writable(args.taker, true),
+        writable(args.maker),
+        writable(args.market),
+        writable(vaultPda(args.market)),
+        writable(args.order),
+        writable(positionPda(args.market, args.taker)),
+        writable(positionPda(args.market, args.maker)),
+        writable(DEVNET_USDC_MINT),
+        writable(usdcAccount(args.taker)),
+        writable(usdcAccount(args.maker)),
+        writable(usdcVaultPda(args.market)),
+        readonly(cutoverPda(args.market)),
+        readonly(TOKEN_PROGRAM),
+        readonly(SystemProgram.programId),
+      ],
+      Buffer.concat([Buffer.from(IX.takeOrder), u64(args.fillShares)]),
+    ),
+  ];
 }
 
 export function resolveIx(
@@ -297,17 +416,69 @@ export function resolveIx(
   );
 }
 
-export function redeemIx(owner: PublicKey, market: PublicKey): TransactionInstruction {
-  return ix(
-    [
-      { pubkey: owner, isSigner: true, isWritable: true },
-      { pubkey: market, isSigner: false, isWritable: true },
-      { pubkey: vaultPda(market), isSigner: false, isWritable: true },
-      { pubkey: positionPda(market, owner), isSigner: false, isWritable: true },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-    ],
-    Buffer.from(IX.redeem),
-  );
+export function redeemIx(owner: PublicKey, market: PublicKey): TransactionInstruction[] {
+  return [
+    ...ataIxs(owner, [owner]),
+    ix(
+      [
+        writable(owner, true),
+        writable(market),
+        writable(vaultPda(market)),
+        writable(positionPda(market, owner)),
+        writable(DEVNET_USDC_MINT),
+        writable(usdcAccount(owner)),
+        writable(usdcVaultPda(market)),
+        readonly(TOKEN_PROGRAM),
+        readonly(SystemProgram.programId),
+      ],
+      Buffer.from(IX.redeem),
+    ),
+  ];
+}
+
+function tradeFailure(logs: string[]): Error {
+  const text = logs.join("\n");
+  if (/Bid was locked in SOL|LegacyBid/i.test(text)) {
+    return new Error("Esa compra sigue en SOL viejo. Ya no se puede tomar.");
+  }
+  if (/insufficient funds|insufficient lamports/i.test(text)) {
+    return new Error("No hay USDC suficiente para esta orden.");
+  }
+  if (/Not enough shares|NotEnoughShares/i.test(text)) {
+    return new Error("No tienes contratos de ese lado para vender.");
+  }
+  if (/SelfTrade|own order/i.test(text)) {
+    return new Error("No puedes tomar tu propia orden.");
+  }
+  if (/AccountNotInitialized|account not found|Invalid account/i.test(text)) {
+    return new Error("La orden ya no está en el libro.");
+  }
+  return new Error("No se pudo completar la orden.");
+}
+
+async function assertUsdcTransfer(
+  payer: PublicKey,
+  instructions: TransactionInstruction[],
+  blockhash: string,
+): Promise<void> {
+  const message = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: blockhash,
+    instructions,
+  }).compileToV0Message();
+  try {
+    const simulated = await withBackoff(() =>
+      connection.simulateTransaction(new VersionedTransaction(message), {
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+      }),
+    );
+    if (simulated.value.err) throw tradeFailure(simulated.value.logs ?? []);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : "";
+    if (isRateLimited(error) || text === SATURATED || text === READ_FAILED) return;
+    throw error;
+  }
 }
 
 export async function sendIx(
@@ -315,17 +486,22 @@ export async function sendIx(
     publicKey: PublicKey | null;
     sendTransaction: (tx: Transaction, connection: Connection) => Promise<string>;
   },
-  instruction: TransactionInstruction,
+  instruction: Instructions,
 ): Promise<string> {
   try {
     if (!wallet.publicKey) throw new Error("Conecta una wallet en devnet.");
     const { blockhash, lastValidBlockHeight } =
       await connection.getLatestBlockhash("confirmed");
+    const instructions = [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+      ...asInstructions(instruction),
+    ];
+    await assertUsdcTransfer(wallet.publicKey, instructions, blockhash);
     const tx = new Transaction({
       feePayer: wallet.publicKey,
       blockhash,
       lastValidBlockHeight,
-    }).add(instruction);
+    }).add(...instructions);
     const signature = await wallet.sendTransaction(tx, connection);
     await connection.confirmTransaction(
       { signature, blockhash, lastValidBlockHeight },
@@ -339,13 +515,20 @@ export async function sendIx(
 
 export async function sendKeypair(
   payer: { publicKey: PublicKey; secretKey: Uint8Array },
-  instruction: TransactionInstruction,
+  instruction: Instructions,
 ): Promise<string> {
   try {
     const { Keypair } = await import("@solana/web3.js");
     const signer = Keypair.fromSecretKey(payer.secretKey);
     const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-    const tx = new Transaction({ feePayer: signer.publicKey, blockhash, lastValidBlockHeight }).add(instruction);
+    const instructions = [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+      ...asInstructions(instruction),
+    ];
+    await assertUsdcTransfer(signer.publicKey, instructions, blockhash);
+    const tx = new Transaction({ feePayer: signer.publicKey, blockhash, lastValidBlockHeight }).add(
+      ...instructions,
+    );
     tx.sign(signer);
     const signature = await connection.sendRawTransaction(tx.serialize());
     for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -609,10 +792,42 @@ export async function fetchProposals(): Promise<ProposalAccount[]> {
   return (await loadSnapshot()).proposals.slice();
 }
 
-export async function fetchOrders(market: string): Promise<OrderAccount[]> {
+async function scanOrders(market: string, extraOwner?: PublicKey | null): Promise<OrderAccount[]> {
+  const key = new PublicKey(market);
+  const info = await withBackoff(() => connection.getAccountInfo(key));
+  if (!info || !info.owner.equals(PROGRAM_ID)) return [];
+  const decoded = decodeMarket(key, info.data);
+  const owners = BOOK_MAKERS.filter((owner, index, all) => all.findIndex((item) => item.equals(owner)) === index);
+  if (extraOwner && !owners.some((owner) => owner.equals(extraOwner))) owners.push(extraOwner);
+  const ceiling = decoded.nextOrderId > 64n ? 64n : decoded.nextOrderId;
+  const pubs: PublicKey[] = [];
+  for (const owner of owners) {
+    for (let id = 0n; id < ceiling; id += 1n) pubs.push(orderPda(key, owner, id));
+  }
+  const orders: OrderAccount[] = [];
+  for (let offset = 0; offset < pubs.length; offset += 100) {
+    const chunk = pubs.slice(offset, offset + 100);
+    const rows = await withBackoff(() => connection.getMultipleAccountsInfo(chunk));
+    rows.forEach((row, index) => {
+      if (!row || !hasDisc(row.data, ORDER_DISC)) return;
+      const order = decodeOrder(chunk[index], row.data);
+      if (order.sharesRemaining > 0n && order.market === market) orders.push(order);
+    });
+  }
+  return orders;
+}
+
+export async function fetchOrders(market: string, extraOwner?: PublicKey | null): Promise<OrderAccount[]> {
   const board = await loadSnapshot();
-  if (usingFallback) return fallbackOrders(market);
-  return board.orders.filter((order) => order.market === market);
+  if (!usingFallback) {
+    const live = board.orders.filter((order) => order.market === market);
+    if (live.length > 0 || board.markets.some((item) => item.address === market)) return live;
+  }
+  try {
+    return await scanOrders(market, extraOwner);
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchMarket(address: string): Promise<MarketAccount | null> {
@@ -630,11 +845,15 @@ export async function fetchMarket(address: string): Promise<MarketAccount | null
   return fallbackMarket(address);
 }
 
-export function watchOrders(market: string, onOrders: (orders: OrderAccount[]) => void): () => void {
+export function watchOrders(
+  market: string,
+  onOrders: (orders: OrderAccount[]) => void,
+  extraOwner?: PublicKey | null,
+): () => void {
   let stopped = false;
   const pull = () => {
     if (stopped) return;
-    fetchOrders(market)
+    fetchOrders(market, extraOwner)
       .then((orders) => {
         if (!stopped) onOrders(orders);
       })

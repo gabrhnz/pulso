@@ -37,9 +37,9 @@ pub struct Market {
     pub bump: u8,
     pub vault_bump: u8,
     pub reserve: u64,
-    /// Lamports backing minted complete sets.
+    /// USDC base units (6 decimals) backing minted complete sets.
     pub collateral: u64,
-    /// Lamports locked by resting bids.
+    /// USDC base units locked by resting bids.
     pub bid_escrow: u64,
     pub outstanding: u64,
     pub next_order_id: u64,
@@ -67,6 +67,14 @@ pub struct Order {
     pub shares_total: u64,
     pub shares_remaining: u64,
     pub escrow: u64,
+    pub bump: u8,
+}
+
+/// Orders with `order_id < first_usdc_order` locked SOL, not USDC.
+#[account]
+#[derive(InitSpace)]
+pub struct Cutover {
+    pub first_usdc_order: u64,
     pub bump: u8,
 }
 

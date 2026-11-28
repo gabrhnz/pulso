@@ -1,10 +1,11 @@
 use anchor_lang::prelude::*;
-use anchor_lang::system_program::{self, Transfer};
+use anchor_spl::token::{Token, TokenAccount};
 
 use crate::constants::*;
 use crate::error::ErrorCode;
 use crate::math::sets_cost;
 use crate::state::{Market, Position};
+use crate::usdc::{self, USDC_MINT, USDC_VAULT_SEED};
 
 #[derive(Accounts)]
 pub struct MergeSet<'info> {
@@ -21,6 +22,19 @@ pub struct MergeSet<'info> {
         bump = position.bump
     )]
     pub position: Account<'info, Position>,
+    #[account(mut, address = USDC_MINT)]
+    pub usdc_mint: Account<'info, anchor_spl::token::Mint>,
+    #[account(mut, token::mint = usdc_mint, token::authority = trader)]
+    pub trader_usdc: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        seeds = [USDC_VAULT_SEED, market.key().as_ref()],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = market
+    )]
+    pub usdc_vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
@@ -39,19 +53,16 @@ pub fn handler(ctx: Context<MergeSet>, shares: u64) -> Result<()> {
     pay_from_vault(ctx.accounts, refund)
 }
 
-fn pay_from_vault(accounts: &mut MergeSet, lamports: u64) -> Result<()> {
-    let market_key = accounts.market.key();
-    let bump = accounts.market.vault_bump;
-    let seeds: &[&[u8]] = &[VAULT_SEED, market_key.as_ref(), &[bump]];
-    system_program::transfer(
-        CpiContext::new_with_signer(
-            accounts.system_program.key(),
-            Transfer {
-                from: accounts.vault.to_account_info(),
-                to: accounts.trader.to_account_info(),
-            },
-            &[seeds],
-        ),
-        lamports,
+fn pay_from_vault(accounts: &mut MergeSet, amount: u64) -> Result<()> {
+    let proposal = accounts.market.proposal;
+    let bump = accounts.market.bump;
+    let seeds: &[&[u8]] = &[MARKET_SEED, proposal.as_ref(), &[bump]];
+    usdc::push(
+        &accounts.token_program.to_account_info(),
+        &accounts.usdc_vault.to_account_info(),
+        &accounts.trader_usdc.to_account_info(),
+        &accounts.market.to_account_info(),
+        &[seeds],
+        amount,
     )
 }

@@ -96,7 +96,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .land-cta, .land-ghost { border-radius: 999px; padding: 12px 16px; font-weight: 600; }
 .land-cta { background: white; color: #111; }
 .land-ghost { border: 1px solid var(--line); }
-.land-grid, .land-points { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+.land-grid, .land-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
 .land-points { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .land-card, .land-points article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
 .land-card img { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }

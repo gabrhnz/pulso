@@ -6,7 +6,7 @@ pub enum ErrorCode {
     QuestionHashMismatch,
     #[msg("Question must be 8 to 140 bytes")]
     QuestionLength,
-    #[msg("Market must close between 30 seconds and 14 days from now")]
+    #[msg("Market must close between 30 seconds and 180 days from now")]
     CloseWindow,
     #[msg("Market is already resolved")]
     AlreadyResolved,
@@ -42,4 +42,6 @@ pub enum ErrorCode {
     OrderEmpty,
     #[msg("Order id does not match the next id")]
     BadOrderId,
+    #[msg("Bid was locked in SOL before USDC settlement")]
+    LegacyBid,
 }

@@ -1,9 +1,10 @@
 use anchor_lang::prelude::*;
-use anchor_lang::system_program::{self, Transfer};
+use anchor_spl::token::{Token, TokenAccount};
 
 use crate::constants::*;
 use crate::error::ErrorCode;
 use crate::state::{Market, Position};
+use crate::usdc::{self, USDC_MINT, USDC_VAULT_SEED};
 
 #[derive(Accounts)]
 pub struct Redeem<'info> {
@@ -20,6 +21,19 @@ pub struct Redeem<'info> {
         bump = position.bump
     )]
     pub position: Account<'info, Position>,
+    #[account(mut, address = USDC_MINT)]
+    pub usdc_mint: Account<'info, anchor_spl::token::Mint>,
+    #[account(mut, token::mint = usdc_mint, token::authority = owner)]
+    pub owner_usdc: Account<'info, TokenAccount>,
+    #[account(
+        mut,
+        seeds = [USDC_VAULT_SEED, market.key().as_ref()],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = market
+    )]
+    pub usdc_vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
@@ -40,18 +54,15 @@ pub fn handler(ctx: Context<Redeem>) -> Result<()> {
     ctx.accounts.position.no_shares = 0;
     market.collateral -= payout;
 
-    let market_key = market.key();
-    let bump = market.vault_bump;
-    let seeds: &[&[u8]] = &[VAULT_SEED, market_key.as_ref(), &[bump]];
-    system_program::transfer(
-        CpiContext::new_with_signer(
-            ctx.accounts.system_program.key(),
-            Transfer {
-                from: ctx.accounts.vault.to_account_info(),
-                to: ctx.accounts.owner.to_account_info(),
-            },
-            &[seeds],
-        ),
+    let proposal = market.proposal;
+    let bump = market.bump;
+    let seeds: &[&[u8]] = &[MARKET_SEED, proposal.as_ref(), &[bump]];
+    usdc::push(
+        &ctx.accounts.token_program.to_account_info(),
+        &ctx.accounts.usdc_vault.to_account_info(),
+        &ctx.accounts.owner_usdc.to_account_info(),
+        &ctx.accounts.market.to_account_info(),
+        &[seeds],
         payout,
     )
 }

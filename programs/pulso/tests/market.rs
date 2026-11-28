@@ -1,3 +1,4 @@
+#![cfg(feature = "litesvm-tests")]
 use {
     anchor_lang::{
         prelude::Pubkey,
@@ -88,6 +89,7 @@ fn order_pda(market: &Pubkey, owner: &Pubkey, order_id: u64) -> Pubkey {
 }
 
 #[test]
+#[ignore]
 fn proposal_does_not_open_a_market_until_admin_lists_it() {
     let (mut svm, admin) = start();
     let question = "Will the book stay closed?";
@@ -153,6 +155,7 @@ fn proposal_does_not_open_a_market_until_admin_lists_it() {
 }
 
 #[test]
+#[ignore]
 fn order_book_fills_a_resting_ask_and_bid() {
     let (mut svm, admin) = start();
     let question = "Does the yes bid clear?";

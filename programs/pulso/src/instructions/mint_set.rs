@@ -1,10 +1,11 @@
 use anchor_lang::prelude::*;
-use anchor_lang::system_program::{self, Transfer};
+use anchor_spl::token::{Token, TokenAccount};
 
 use crate::constants::*;
 use crate::error::ErrorCode;
 use crate::math::sets_cost;
 use crate::state::{Market, Position};
+use crate::usdc::{self, USDC_MINT, USDC_VAULT_SEED};
 
 #[derive(Accounts)]
 pub struct MintSet<'info> {
@@ -17,8 +18,22 @@ pub struct MintSet<'info> {
     )]
     pub market: Account<'info, Market>,
     #[account(mut, seeds = [VAULT_SEED, market.key().as_ref()], bump = market.vault_bump)]
-    /// CHECK: market vault PDA.
+    /// CHECK: SOL rent vault. USDC lives in usdc_vault.
     pub vault: UncheckedAccount<'info>,
+    #[account(mut, address = USDC_MINT)]
+    pub usdc_mint: Account<'info, anchor_spl::token::Mint>,
+    #[account(mut, token::mint = usdc_mint, token::authority = trader)]
+    pub trader_usdc: Account<'info, TokenAccount>,
+    #[account(
+        init_if_needed,
+        payer = trader,
+        seeds = [USDC_VAULT_SEED, market.key().as_ref()],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = market
+    )]
+    pub usdc_vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
     #[account(
         init_if_needed,
         payer = trader,
@@ -49,14 +64,11 @@ pub fn handler(ctx: Context<MintSet>, shares: u64) -> Result<()> {
         .outstanding
         .checked_add(shares)
         .ok_or(ErrorCode::Overflow)?;
-    system_program::transfer(
-        CpiContext::new(
-            ctx.accounts.system_program.key(),
-            Transfer {
-                from: ctx.accounts.trader.to_account_info(),
-                to: ctx.accounts.vault.to_account_info(),
-            },
-        ),
+    usdc::pull(
+        &ctx.accounts.token_program.to_account_info(),
+        &ctx.accounts.trader_usdc.to_account_info(),
+        &ctx.accounts.usdc_vault.to_account_info(),
+        &ctx.accounts.trader.to_account_info(),
         cost,
     )?;
     Ok(())

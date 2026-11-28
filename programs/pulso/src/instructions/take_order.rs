@@ -1,25 +1,26 @@
 use anchor_lang::prelude::*;
-use anchor_lang::system_program::{self, Transfer};
+use anchor_spl::token::{Token, TokenAccount};
 
 use crate::constants::*;
 use crate::error::ErrorCode;
 use crate::math::quote_lamports;
-use crate::state::{Market, Order, Position};
+use crate::state::{Cutover, Market, Order, Position};
+use crate::usdc::{self, USDC_MINT, USDC_VAULT_SEED};
 
 #[derive(Accounts)]
 pub struct TakeOrder<'info> {
     #[account(mut)]
     pub taker: Signer<'info>,
     #[account(mut, address = order.owner @ ErrorCode::BadOrderId)]
-    /// CHECK: maker receives SOL when the taker buys their ask.
+    /// CHECK: maker of the order. An ask pays this wallet's USDC account.
     pub maker: UncheckedAccount<'info>,
     #[account(mut, seeds = [MARKET_SEED, market.proposal.as_ref()], bump = market.bump)]
-    pub market: Account<'info, Market>,
+    pub market: Box<Account<'info, Market>>,
     #[account(mut, seeds = [VAULT_SEED, market.key().as_ref()], bump = market.vault_bump)]
     /// CHECK: market vault PDA.
     pub vault: UncheckedAccount<'info>,
     #[account(mut, has_one = market @ ErrorCode::BadOrderId)]
-    pub order: Account<'info, Order>,
+    pub order: Box<Account<'info, Order>>,
     #[account(
         init_if_needed,
         payer = taker,
@@ -27,13 +28,31 @@ pub struct TakeOrder<'info> {
         seeds = [POSITION_SEED, market.key().as_ref(), taker.key().as_ref()],
         bump
     )]
-    pub taker_position: Account<'info, Position>,
+    pub taker_position: Box<Account<'info, Position>>,
     #[account(
         mut,
         seeds = [POSITION_SEED, market.key().as_ref(), order.owner.as_ref()],
         bump = maker_position.bump
     )]
-    pub maker_position: Account<'info, Position>,
+    pub maker_position: Box<Account<'info, Position>>,
+    #[account(mut, address = USDC_MINT)]
+    pub usdc_mint: Account<'info, anchor_spl::token::Mint>,
+    #[account(mut, token::mint = usdc_mint, token::authority = taker)]
+    pub taker_usdc: Box<Account<'info, TokenAccount>>,
+    #[account(mut, token::mint = usdc_mint, token::authority = maker)]
+    pub maker_usdc: Box<Account<'info, TokenAccount>>,
+    #[account(
+        init_if_needed,
+        payer = taker,
+        seeds = [USDC_VAULT_SEED, market.key().as_ref()],
+        bump,
+        token::mint = usdc_mint,
+        token::authority = market
+    )]
+    pub usdc_vault: Box<Account<'info, TokenAccount>>,
+    #[account(seeds = [CUTOVER_SEED, market.key().as_ref()], bump = cutover.bump)]
+    pub cutover: Box<Account<'info, Cutover>>,
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
@@ -77,34 +96,32 @@ pub fn handler(ctx: Context<TakeOrder>, fill_shares: u64) -> Result<()> {
         );
         ctx.accounts.taker_position.debit(side, fill_shares)?;
         ctx.accounts.maker_position.credit(side, fill_shares)?;
+        require!(
+            ctx.accounts.order.order_id >= ctx.accounts.cutover.first_usdc_order,
+            ErrorCode::LegacyBid
+        );
         ctx.accounts.order.escrow -= payment;
         ctx.accounts.order.shares_remaining -= fill_shares;
         ctx.accounts.market.bid_escrow -= payment;
-        let market_key = ctx.accounts.market.key();
-        let bump = ctx.accounts.market.vault_bump;
-        let seeds: &[&[u8]] = &[VAULT_SEED, market_key.as_ref(), &[bump]];
-        system_program::transfer(
-            CpiContext::new_with_signer(
-                ctx.accounts.system_program.key(),
-                Transfer {
-                    from: ctx.accounts.vault.to_account_info(),
-                    to: ctx.accounts.taker.to_account_info(),
-                },
-                &[seeds],
-            ),
+        let proposal = ctx.accounts.market.proposal;
+        let bump = ctx.accounts.market.bump;
+        let seeds: &[&[u8]] = &[MARKET_SEED, proposal.as_ref(), &[bump]];
+        usdc::push(
+            &ctx.accounts.token_program.to_account_info(),
+            &ctx.accounts.usdc_vault.to_account_info(),
+            &ctx.accounts.taker_usdc.to_account_info(),
+            &ctx.accounts.market.to_account_info(),
+            &[seeds],
             payment,
         )?;
     } else {
         ctx.accounts.taker_position.credit(side, fill_shares)?;
         ctx.accounts.order.shares_remaining -= fill_shares;
-        system_program::transfer(
-            CpiContext::new(
-                ctx.accounts.system_program.key(),
-                Transfer {
-                    from: ctx.accounts.taker.to_account_info(),
-                    to: ctx.accounts.maker.to_account_info(),
-                },
-            ),
+        usdc::pull(
+            &ctx.accounts.token_program.to_account_info(),
+            &ctx.accounts.taker_usdc.to_account_info(),
+            &ctx.accounts.maker_usdc.to_account_info(),
+            &ctx.accounts.taker.to_account_info(),
             payment,
         )?;
     }
