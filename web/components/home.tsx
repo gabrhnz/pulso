@@ -1,10 +1,10 @@
 "use client";
 
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Nav } from "@/components/nav";
 import { closesIn, shortKey } from "@/lib/format";
 import {
   PROGRAM_ID,
@@ -23,13 +23,14 @@ import {
 export function Home() {
   const wallet = useWallet();
   const [admin, setAdmin] = useState<string | null>(null);
-  const [markets, setMarkets] = useState<MarketAccount[]>([]);
+  const [markets, setMarkets] = useState<MarketAccount[] | null>(null);
   const [orders, setOrders] = useState<OrderAccount[]>([]);
   const [proposals, setProposals] = useState<ProposalAccount[]>([]);
   const [question, setQuestion] = useState("");
   const [minutes, setMinutes] = useState(120);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [seen, setSeen] = useState<number | null>(null);
 
   async function refresh() {
     const [nextAdmin, nextMarkets, nextProposals] = await Promise.all([
@@ -42,16 +43,21 @@ export function Home() {
     setMarkets(nextMarkets);
     setProposals(nextProposals.filter((item) => item.status === 0));
     setOrders(books.flat());
+    setSeen(Date.now());
   }
 
   useEffect(() => {
     refresh().catch((err: unknown) => setError(message(err)));
+    const timer = setInterval(() => {
+      refresh().catch(() => undefined);
+    }, 4000);
+    return () => clearInterval(timer);
   }, []);
 
   async function onPropose(event: React.FormEvent) {
     event.preventDefault();
     if (!wallet.publicKey || !wallet.sendTransaction) {
-      setError("Conecta una wallet en devnet.");
+      setError("Conecta una wallet en Devnet.");
       return;
     }
     const bytes = new TextEncoder().encode(question).length;
@@ -87,89 +93,128 @@ export function Home() {
     }
   }
 
+  const openMarkets = (markets ?? []).filter((market) => market.outcome === 0);
+  const featured = openMarkets[0];
+  const featuredBook = orders.filter((order) => order.market === featured?.address && order.side === 1);
+  const featuredBid = bestBid(featuredBook);
+  const featuredAsk = bestAsk(featuredBook);
   const isAdmin = wallet.publicKey?.toBase58() === admin;
 
   return (
     <main className="shell">
-      <header className="top">
-        <div>
-          <p className="kicker">Solana devnet · libro de órdenes</p>
-          <h1 className="brand"><Link href="/">Pulso</Link></h1>
-          <p className="lede">
-            Proponés un mercado y queda en revisión. No se abre solo.
-            Cuando un administrador lo lista, aparece el libro de compra y venta.
-          </p>
+      <Nav />
+      <section className="hero" aria-label="Presentación">
+        <div className="orb" aria-hidden="true" />
+        {featuredBid ? (
+          <div className="float left">
+            <span className="chip lime" aria-hidden="true">↗</span>
+            <span className="pill lime">Compra sí a {featuredBid}¢</span>
+          </div>
+        ) : null}
+        {featuredAsk ? (
+          <div className="float right">
+            <span className="chip" aria-hidden="true">↘</span>
+            <span className="pill">Venta sí a {featuredAsk}¢</span>
+          </div>
+        ) : null}
+        <h1>El libro, en vivo.</h1>
+        <div className="float low">
+          <span className="chip" aria-hidden="true">●</span>
+          <span className="pill soft">
+            <span className="live">
+              <span className="live-dot" aria-hidden="true" />
+              {seen ? "precios al día" : "conectando el libro"}
+            </span>
+          </span>
         </div>
-        <WalletMultiButton />
-      </header>
-      <section className="grid">
+      </section>
+
+      <div className="band">
+        <div className="band-item lime"><span className="chip lime">1</span><div><span>cómo</span>Por propuesta</div></div>
+        <div className="band-item blue"><span className="chip">2</span><div><span>después</span>La lista un admin</div></div>
+        <div className="band-item lime"><span className="chip lime">3</span><div><span>en vivo</span>Libro de órdenes</div></div>
+      </div>
+
+      <h2 className="section-title" id="mercados">Mercados abiertos</h2>
+      {markets === null ? <p className="note">Cargando mercados…</p> : null}
+      {markets !== null && openMarkets.length === 0 ? (
+        <p className="note">Todavía no hay mercados listados. Una propuesta no abre el libro sola.</p>
+      ) : null}
+      <section className="cards">
+        {openMarkets.map((market) => {
+          const book = orders.filter((order) => order.market === market.address && order.side === 1);
+          const bid = bestBid(book);
+          const ask = bestAsk(book);
+          return (
+            <Link className="market-card" key={market.address} href={`/market/${market.address}`}>
+              <p className="note">{closesIn(market.closeUnix)}</p>
+              <h2>{market.question}</h2>
+              <div className="odds">
+                <div className="stat bid"><span>Compra</span><b>{bid ? `${bid}¢` : "—"}</b></div>
+                <div className="stat ask"><span>Venta</span><b>{ask ? `${ask}¢` : "—"}</b></div>
+              </div>
+            </Link>
+          );
+        })}
+      </section>
+
+      <section className="cards" id="proponer" style={{ marginTop: 18 }}>
         <form className="card" onSubmit={onPropose}>
-          <p className="kicker">Proponer</p>
+          <p className="note">Proponer un mercado</p>
+          <h2 style={{ marginTop: 8 }}>No se crea solo.</h2>
           <label>
             Pregunta
-            <input value={question} onChange={(event) => setQuestion(event.target.value)} required />
+            <input value={question} onChange={(event) => setQuestion(event.target.value)} required placeholder="¿El libro sigue abierto mañana?" />
           </label>
           <label>
             Cierra en minutos
             <input type="number" min={1} max={20000} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
           </label>
-          <button className="btn" disabled={pending} type="submit">
+          <button className="btn lime" disabled={pending} type="submit">
             {pending ? "Enviando…" : "Dejar propuesta"}
           </button>
-          <p className="note">Esto no crea el mercado ni el libro.</p>
           {error ? <p className="error">{error}</p> : null}
         </form>
-        <div className="stack">
-          <section className="market-list">
-            <p className="kicker">Mercados abiertos</p>
-            {markets.filter((market) => market.outcome === 0).length === 0 ? (
-              <p className="note">Todavía no hay mercados listados.</p>
-            ) : null}
-            {markets.filter((market) => market.outcome === 0).map((market) => {
-              const book = orders.filter((order) => order.market === market.address && order.side === 1);
-              const bid = Math.max(0, ...book.filter((order) => order.isBid).map((order) => order.priceCents));
-              const ask = book.filter((order) => !order.isBid).map((order) => order.priceCents);
-              const bestAsk = ask.length ? Math.min(...ask) : 0;
-              return (
-                <Link className="market-card" key={market.address} href={`/market/${market.address}`}>
-                  <p className="kicker">{closesIn(market.closeUnix)}</p>
-                  <h2>{market.question}</h2>
-                  <div className="odds">
-                    <div className="odd yes"><span>Compra sí</span><b>{bid ? `${bid}¢` : "—"}</b></div>
-                    <div className="odd no"><span>Venta sí</span><b>{bestAsk ? `${bestAsk}¢` : "—"}</b></div>
-                  </div>
-                </Link>
-              );
-            })}
-          </section>
-          <section className="card">
-            <p className="kicker">Propuestas</p>
-            {proposals.length === 0 ? <p className="note">No hay propuestas esperando.</p> : null}
-            {proposals.map((proposal) => (
-              <div className="book-row" key={proposal.address}>
-                <span>{shortKey(proposal.proposer)}</span>
-                <span>{proposal.question}</span>
-                {isAdmin ? (
-                  <button className="btn" disabled={pending} onClick={() => list(proposal.address)} type="button">
-                    Listar
-                  </button>
-                ) : (
-                  <span>en revisión</span>
-                )}
+        <section className="card" style={{ gridColumn: "span 2" }}>
+          <p className="note">En revisión</p>
+          {proposals.length === 0 ? <p>No hay propuestas esperando.</p> : null}
+          {proposals.map((proposal) => (
+            <div className="proposal" key={proposal.address}>
+              <div>
+                <strong>{proposal.question}</strong>
+                <p className="note">{shortKey(proposal.proposer)} · {closesIn(proposal.closeUnix)}</p>
               </div>
-            ))}
-          </section>
-        </div>
+              {isAdmin ? (
+                <button className="btn blue" disabled={pending} onClick={() => list(proposal.address)} type="button">
+                  Listar
+                </button>
+              ) : (
+                <span className="pill soft">en revisión</span>
+              )}
+            </div>
+          ))}
+        </section>
       </section>
+
       <p className="footer">
         Programa{" "}
         <a href={`https://explorer.solana.com/address/${PROGRAM_ID.toBase58()}?cluster=devnet`}>
-          {PROGRAM_ID.toBase58()}
+          {shortKey(PROGRAM_ID.toBase58())}
         </a>
-        . Wallet en Devnet.
+        . Cambia la wallet a Devnet antes de firmar.
       </p>
     </main>
   );
+}
+
+function bestBid(orders: OrderAccount[]): number {
+  const bids = orders.filter((order) => order.isBid).map((order) => order.priceCents);
+  return bids.length ? Math.max(...bids) : 0;
+}
+
+function bestAsk(orders: OrderAccount[]): number {
+  const asks = orders.filter((order) => !order.isBid).map((order) => order.priceCents);
+  return asks.length ? Math.min(...asks) : 0;
 }
 
 function message(err: unknown): string {

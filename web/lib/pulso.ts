@@ -459,6 +459,37 @@ export async function fetchMarket(address: string): Promise<MarketAccount | null
   return decodeMarket(key, info.data);
 }
 
+export function watchOrders(market: string, onOrders: (orders: OrderAccount[]) => void): () => void {
+  let stopped = false;
+  const pull = () => {
+    if (stopped) return;
+    fetchOrders(market).then((orders) => {
+      if (!stopped) onOrders(orders);
+    }).catch(() => undefined);
+  };
+  pull();
+  const timer = setInterval(pull, 3000);
+  let subscription = 0;
+  try {
+    subscription = connection.onProgramAccountChange(
+      PROGRAM_ID,
+      pull,
+      "confirmed",
+      [
+        { memcmp: { offset: 0, bytes: bs58.encode(ORDER_DISC) } },
+        { memcmp: { offset: 8, bytes: market } },
+      ],
+    );
+  } catch {
+    subscription = 0;
+  }
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    if (subscription) connection.removeProgramAccountChangeListener(subscription);
+  };
+}
+
 export async function fetchOrders(market: string): Promise<OrderAccount[]> {
   const rows = await accountsOf(ORDER_DISC, [
     { memcmp: { offset: 8, bytes: market } },
