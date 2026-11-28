@@ -3,7 +3,9 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { useEffect, useState } from "react";
-import { Nav } from "@/components/nav";
+import { Shell } from "@/components/shell";
+import { useWire, Wire } from "@/components/wire";
+import { readDesk } from "@/lib/desk";
 import { closesIn, outcomeLabel, shortKey, sol } from "@/lib/format";
 import {
   SIDE_NO,
@@ -18,6 +20,7 @@ import {
   redeemIx,
   resolveIx,
   sendIx,
+  sendKeypair,
   takeOrderIx,
   watchOrders,
   type MarketAccount,
@@ -27,6 +30,8 @@ import {
 
 export function MarketView({ address }: { address: string }) {
   const wallet = useWallet();
+  const wire = useWire();
+  const [deskKey, setDeskKey] = useState<PublicKey | null>(null);
   const [market, setMarket] = useState<MarketAccount | null>(null);
   const [orders, setOrders] = useState<OrderAccount[] | null>(null);
   const [position, setPosition] = useState<PositionAccount | null>(null);
@@ -45,7 +50,8 @@ export function MarketView({ address }: { address: string }) {
     const [nextMarket, nextAdmin] = await Promise.all([fetchMarket(address), fetchAdmin()]);
     setMarket(nextMarket);
     setAdmin(nextAdmin);
-    if (wallet.publicKey) setPosition(await fetchPosition(address, wallet.publicKey));
+    const owner = readDesk()?.publicKey ?? wallet.publicKey;
+    if (owner) setPosition(await fetchPosition(address, owner));
     else setPosition(null);
   }
 
@@ -56,6 +62,10 @@ export function MarketView({ address }: { address: string }) {
     }, 8000);
     return () => clearInterval(timer);
   }, [address, wallet.publicKey]);
+
+  useEffect(() => {
+    setDeskKey(readDesk()?.publicKey ?? null);
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -84,11 +94,14 @@ export function MarketView({ address }: { address: string }) {
   }, [address]);
 
   async function run(instruction: ReturnType<typeof mintSetIx>) {
-    if (!wallet.publicKey || !wallet.sendTransaction || !market) return;
+    const local = readDesk();
+    if (!local && (!wallet.publicKey || !wallet.sendTransaction)) return;
+    if (!market) return;
     setPending(true);
     setError("");
     try {
-      await sendIx(wallet, instruction);
+      if (local) await sendKeypair(local, instruction);
+      else await sendIx(wallet, instruction);
       await refreshAccount();
     } catch (err) {
       setError(message(err));
@@ -99,16 +112,16 @@ export function MarketView({ address }: { address: string }) {
 
   if (!market) {
     return (
-      <main className="shell">
-        <Nav />
+      <Shell rail={<Wire items={wire} />}>
         <p className="note">{error || "Cargando el libro…"}</p>
-      </main>
+      </Shell>
     );
   }
 
   const key = new PublicKey(address);
+  const trader = deskKey ?? wallet.publicKey;
   const open = market.outcome === 0 && market.closeUnix * 1000 > Date.now();
-  const isAdmin = wallet.publicKey?.toBase58() === admin;
+  const isAdmin = trader?.toBase58() === admin;
   const visible = (orders ?? []).filter((order) => order.side === side);
   const bids = visible.filter((order) => order.isBid).sort((a, b) => b.priceCents - a.priceCents);
   const asks = [...visible.filter((order) => !order.isBid)].sort((a, b) => b.priceCents - a.priceCents);
@@ -119,10 +132,8 @@ export function MarketView({ address }: { address: string }) {
   const age = updatedAt ? Math.max(0, Math.round((now - updatedAt) / 1000)) : null;
 
   return (
-    <main className="shell">
-      <Nav />
-      <header className="hero" style={{ minHeight: 180 }}>
-        <div className="orb" aria-hidden="true" />
+    <Shell rail={<Wire items={wire} />}>
+      <header className="desk-head">
         <div>
           <p className="live">
             <span className="live-dot" aria-hidden="true" />
@@ -130,6 +141,7 @@ export function MarketView({ address }: { address: string }) {
           </p>
           <h1 style={{ fontSize: "clamp(32px, 4vw, 52px)" }}>{market.question}</h1>
         </div>
+        {trader ? <p className="note">Operas con {shortKey(trader.toBase58())}.</p> : <p className="note">Crea una wallet en Tu cuenta para operar.</p>}
       </header>
 
       <div className="actions" style={{ justifyContent: "center", marginBottom: 14 }}>
@@ -142,25 +154,25 @@ export function MarketView({ address }: { address: string }) {
           <div className="book-head"><span>Precio</span><span>Tamaño</span><span></span></div>
           {orders === null ? <p className="note" style={{ padding: 12 }}>Cargando órdenes…</p> : null}
           {asks.map((order) => (
-            <Level key={order.address} order={order} kind="ask" maxSize={maxSize} flash={flash.has(order.address)} mine={wallet.publicKey?.toBase58()} pending={pending} onTake={() => run(takeOrderIx({
-              taker: wallet.publicKey!,
+            <Level key={order.address} order={order} kind="ask" maxSize={maxSize} flash={flash.has(order.address)} mine={trader?.toBase58()} pending={pending} onTake={() => run(takeOrderIx({
+              taker: trader!,
               maker: new PublicKey(order.owner),
               market: key,
               order: new PublicKey(order.address),
               fillShares: order.sharesRemaining,
-            }))} onCancel={() => run(cancelOrderIx(wallet.publicKey!, key, new PublicKey(order.address)))} />
+            }))} onCancel={() => trader && run(cancelOrderIx(trader, key, new PublicKey(order.address)))} />
           ))}
           <p className="spread">
             {spread === null ? "Sin cruce todavía" : `Spread ${spread}¢ · compra ${bestBid}¢ · venta ${bestAsk}¢`}
           </p>
           {bids.map((order) => (
-            <Level key={order.address} order={order} kind="bid" maxSize={maxSize} flash={flash.has(order.address)} mine={wallet.publicKey?.toBase58()} pending={pending} onTake={() => run(takeOrderIx({
-              taker: wallet.publicKey!,
+            <Level key={order.address} order={order} kind="bid" maxSize={maxSize} flash={flash.has(order.address)} mine={trader?.toBase58()} pending={pending} onTake={() => run(takeOrderIx({
+              taker: trader!,
               maker: new PublicKey(order.owner),
               market: key,
               order: new PublicKey(order.address),
               fillShares: order.sharesRemaining,
-            }))} onCancel={() => run(cancelOrderIx(wallet.publicKey!, key, new PublicKey(order.address)))} />
+            }))} onCancel={() => trader && run(cancelOrderIx(trader, key, new PublicKey(order.address)))} />
           ))}
           {orders !== null && visible.length === 0 ? <p className="note" style={{ padding: 12 }}>Este lado no tiene órdenes. Deja la primera.</p> : null}
         </div>
@@ -187,8 +199,8 @@ export function MarketView({ address }: { address: string }) {
                   : "Vender usa contratos que ya tienes. Emite un par si te faltan."}
               </p>
               <div className="actions">
-                <button className="btn" disabled={pending || !wallet.publicKey} onClick={() => run(placeOrderIx({
-                  owner: wallet.publicKey!,
+                <button className="btn" disabled={pending || !trader} onClick={() => trader && run(placeOrderIx({
+                  owner: trader,
                   market: key,
                   orderId: market.nextOrderId,
                   side,
@@ -198,7 +210,7 @@ export function MarketView({ address }: { address: string }) {
                 }))} type="button">
                   {pending ? "Firmando…" : "Poner en el libro"}
                 </button>
-                <button className="btn ghost" disabled={pending || !wallet.publicKey} onClick={() => run(mintSetIx(wallet.publicKey!, key, 100n))} type="button">
+                <button className="btn ghost" disabled={pending || !trader} onClick={() => trader && run(mintSetIx(trader, key, 100n))} type="button">
                   Emitir 100 pares
                 </button>
               </div>
@@ -207,17 +219,17 @@ export function MarketView({ address }: { address: string }) {
           {position ? <p className="note">Tienes {position.yesShares.toString()} sí y {position.noShares.toString()} no.</p> : null}
           {isAdmin && market.outcome === 0 && market.closeUnix * 1000 <= Date.now() ? (
             <div className="actions">
-              <button className="btn lime" disabled={pending} onClick={() => run(resolveIx(wallet.publicKey!, key, 1))} type="button">Resolver sí</button>
-              <button className="btn blue" disabled={pending} onClick={() => run(resolveIx(wallet.publicKey!, key, 2))} type="button">Resolver no</button>
+              <button className="btn lime" disabled={pending || !trader} onClick={() => trader && run(resolveIx(trader, key, 1))} type="button">Resolver sí</button>
+              <button className="btn blue" disabled={pending || !trader} onClick={() => trader && run(resolveIx(trader, key, 2))} type="button">Resolver no</button>
             </div>
           ) : null}
-          {market.outcome !== 0 && wallet.publicKey ? (
-            <button className="btn" disabled={pending} onClick={() => run(redeemIx(wallet.publicKey!, key))} type="button">Cobrar</button>
+          {market.outcome !== 0 && trader ? (
+            <button className="btn" disabled={pending || !trader} onClick={() => trader && run(redeemIx(trader, key))} type="button">Cobrar</button>
           ) : null}
           {error ? <p className="error">{error}</p> : null}
         </aside>
       </section>
-    </main>
+    </Shell>
   );
 }
 

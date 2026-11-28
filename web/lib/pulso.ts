@@ -330,6 +330,28 @@ export async function sendIx(
   return signature;
 }
 
+export async function sendKeypair(
+  payer: { publicKey: PublicKey; secretKey: Uint8Array },
+  instruction: TransactionInstruction,
+): Promise<string> {
+  const { Keypair } = await import("@solana/web3.js");
+  const signer = Keypair.fromSecretKey(payer.secretKey);
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: signer.publicKey, blockhash, lastValidBlockHeight }).add(instruction);
+  tx.sign(signer);
+  const signature = await connection.sendRawTransaction(tx.serialize());
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const status = await connection.getSignatureStatuses([signature]);
+    const value = status.value[0];
+    if (value?.err) throw new Error(JSON.stringify(value.err));
+    if (value?.confirmationStatus === "confirmed" || value?.confirmationStatus === "finalized") {
+      return signature;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("La transacción no confirmó a tiempo.");
+}
+
 function view(data: Uint8Array): DataView {
   return new DataView(data.buffer, data.byteOffset, data.byteLength);
 }
