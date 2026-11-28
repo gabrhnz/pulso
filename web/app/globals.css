@@ -64,6 +64,9 @@ textarea { min-height: 84px; resize: vertical; }
 .error { color: var(--no); font-size: 14px; }
 .feed { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .feed li { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 14px; }
+.book { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.book-row { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-family: var(--font-mono), monospace; font-size: 13px; }
+.stack { display: grid; gap: 12px; }
 .footer { margin-top: 28px; color: var(--muted); font-size: 13px; }
 .footer a { color: var(--ink); }
 

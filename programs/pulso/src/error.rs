@@ -14,22 +14,32 @@ pub enum ErrorCode {
     StillOpen,
     #[msg("Market is not resolved yet")]
     NotResolved,
-    #[msg("Betting is closed")]
-    BettingClosed,
+    #[msg("Trading is closed")]
+    TradingClosed,
     #[msg("Side must be yes (1) or no (2)")]
     BadSide,
-    #[msg("Bet is below the minimum or mints zero shares")]
+    #[msg("Price must be between 1 and 99 cents")]
+    BadPrice,
+    #[msg("Size is too small")]
     AmountTooSmall,
-    #[msg("Only the market creator can resolve it")]
-    NotCreator,
+    #[msg("Only the admin can do this")]
+    NotAdmin,
     #[msg("Outcome must be yes (1) or no (2)")]
     BadOutcome,
-    #[msg("This position has no winning shares")]
+    #[msg("No winning shares to redeem")]
     NoWinningShares,
-    #[msg("Winnings already claimed")]
-    AlreadyClaimed,
     #[msg("Vault cannot cover the payout")]
     InsufficientVault,
     #[msg("Arithmetic overflow")]
     Overflow,
+    #[msg("Proposal is not waiting for review")]
+    NotProposed,
+    #[msg("Not enough shares")]
+    NotEnoughShares,
+    #[msg("Cannot trade against your own order")]
+    SelfTrade,
+    #[msg("Order has nothing left")]
+    OrderEmpty,
+    #[msg("Order id does not match the next id")]
+    BadOrderId,
 }

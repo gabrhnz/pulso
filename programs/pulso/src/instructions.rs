@@ -1,9 +1,21 @@
-pub mod bet;
-pub mod claim;
-pub mod create_market;
+pub mod cancel_order;
+pub mod init_config;
+pub mod list_market;
+pub mod merge_set;
+pub mod mint_set;
+pub mod place_order;
+pub mod propose;
+pub mod redeem;
 pub mod resolve;
+pub mod take_order;
 
-pub use bet::Bet;
-pub use claim::Claim;
-pub use create_market::CreateMarket;
+pub use cancel_order::CancelOrder;
+pub use init_config::InitConfig;
+pub use list_market::ListMarket;
+pub use merge_set::MergeSet;
+pub use mint_set::MintSet;
+pub use place_order::PlaceOrder;
+pub use propose::Propose;
+pub use redeem::Redeem;
 pub use resolve::Resolve;
+pub use take_order::TakeOrder;

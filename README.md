@@ -1,8 +1,10 @@
 # Pulso
 
-Parimutuel prediction market on Solana. Stake devnet SOL on yes or no. When the creator resolves the market, the winning side splits the whole pool.
+Prediction market on Solana with a limit order book.
 
-The program stores the question, the pools, and the payout rules. Supabase stores the description, the category, and a live activity feed.
+A proposal does not open a market. An admin lists it in a second transaction. Traders then mint yes/no pairs and rest bids and asks. One winning share pays 0.001 SOL.
+
+Supabase stores optional descriptions and the activity feed. The book, the question, and the payout live on the program.
 
 ## Program
 
@@ -14,9 +16,9 @@ Explorer: https://explorer.solana.com/address/4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg
 
 Live demo: https://pulso-mu-tawny.vercel.app
 
-Instructions: `create_market`, `bet`, `resolve`, `claim`.
+Instructions: `propose`, `list_market`, `mint_set`, `place_order`, `take_order`, `cancel_order`, `resolve`, `redeem`.
 
-Resolution is the market creator, and only after `close_unix`. If the winning side has no bets, every staker is refunded. A winner's claim is `user_shares / side_shares * (yes_pool + no_pool)`. Integer dust stays in the vault.
+`propose` only stores a review item. `list_market` is admin-only and is what creates the order book.
 
 ## Setup
 
@@ -50,9 +52,8 @@ Apply `supabase/schema.sql` in the Supabase SQL editor before creating markets. 
 ## Demo
 
 1. Connect a devnet wallet.
-2. Create a market that closes in a few minutes. The question is stored on-chain. The description and category go to Supabase.
-3. From a second wallet, bet the other side.
-4. After the close time, the creator resolves yes or no.
-5. The winner claims. The activity list updates from Supabase realtime.
+2. Show a listed market and its bid/ask book. A proposal on the home page is not a market yet.
+3. Mint a yes/no pair, rest a limit order, and take the other side from a second wallet.
+4. After the close time, the admin resolves and the winner redeems.
 
 Keep the recording under three minutes. Script: `docs/demo-script.md`.

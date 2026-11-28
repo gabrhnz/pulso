@@ -1,51 +1,55 @@
 "use client";
 
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { cents, closesIn, shortKey, sol } from "@/lib/format";
+import { closesIn, shortKey } from "@/lib/format";
 import {
   PROGRAM_ID,
-  createMarketIx,
+  fetchAdmin,
   fetchMarkets,
-  impliedYes,
-  marketPda,
-  questionHash,
+  fetchOrders,
+  fetchProposals,
+  listMarketIx,
+  proposeIx,
   sendIx,
   type MarketAccount,
+  type OrderAccount,
+  type ProposalAccount,
 } from "@/lib/pulso";
-import { loadMarketMeta, logActivity, saveMarket, type MarketMeta } from "@/lib/supabase";
 
 export function Home() {
   const wallet = useWallet();
+  const [admin, setAdmin] = useState<string | null>(null);
   const [markets, setMarkets] = useState<MarketAccount[]>([]);
-  const [meta, setMeta] = useState<Map<string, MarketMeta>>(new Map());
+  const [orders, setOrders] = useState<OrderAccount[]>([]);
+  const [proposals, setProposals] = useState<ProposalAccount[]>([]);
   const [question, setQuestion] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState("demo");
-  const [minutes, setMinutes] = useState(10);
+  const [minutes, setMinutes] = useState(120);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   async function refresh() {
-    const rows = await fetchMarkets();
-    setMarkets(rows);
-    const extra = await loadMarketMeta(rows.map((row) => row.address));
-    setMeta(extra);
+    const [nextAdmin, nextMarkets, nextProposals] = await Promise.all([
+      fetchAdmin(),
+      fetchMarkets(),
+      fetchProposals(),
+    ]);
+    const books = await Promise.all(nextMarkets.map((market) => fetchOrders(market.address)));
+    setAdmin(nextAdmin);
+    setMarkets(nextMarkets);
+    setProposals(nextProposals.filter((item) => item.status === 0));
+    setOrders(books.flat());
   }
 
   useEffect(() => {
     refresh().catch((err: unknown) => setError(message(err)));
-    const timer = setInterval(() => {
-      refresh().catch(() => undefined);
-    }, 12000);
-    return () => clearInterval(timer);
   }, []);
 
-  async function onCreate(event: React.FormEvent) {
+  async function onPropose(event: React.FormEvent) {
     event.preventDefault();
-    setError("");
     if (!wallet.publicKey || !wallet.sendTransaction) {
       setError("Conecta una wallet en devnet.");
       return;
@@ -56,32 +60,11 @@ export function Home() {
       return;
     }
     setPending(true);
+    setError("");
     try {
       const closeUnix = Math.floor(Date.now() / 1000) + minutes * 60;
-      const hash = questionHash(question);
-      const signature = await sendIx(
-        wallet,
-        createMarketIx(wallet.publicKey, question, closeUnix),
-      );
-      const address = marketPda(wallet.publicKey, hash).toBase58();
-      await saveMarket({
-        market: address,
-        question,
-        description,
-        category,
-        creator: wallet.publicKey.toBase58(),
-        close_unix: closeUnix,
-      });
-      await logActivity({
-        market: address,
-        wallet: wallet.publicKey.toBase58(),
-        kind: "create",
-        amount: null,
-        side: null,
-        signature,
-      });
+      await sendIx(wallet, proposeIx(wallet.publicKey, question, closeUnix));
       setQuestion("");
-      setDescription("");
       await refresh();
     } catch (err) {
       setError(message(err));
@@ -90,84 +73,92 @@ export function Home() {
     }
   }
 
+  async function list(proposal: string) {
+    if (!wallet.publicKey || !wallet.sendTransaction) return;
+    setPending(true);
+    setError("");
+    try {
+      await sendIx(wallet, listMarketIx(wallet.publicKey, new PublicKey(proposal)));
+      await refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const isAdmin = wallet.publicKey?.toBase58() === admin;
+
   return (
     <main className="shell">
       <header className="top">
         <div>
-          <p className="kicker">Solana devnet</p>
-          <h1 className="brand">Pulso</h1>
+          <p className="kicker">Solana devnet · libro de órdenes</p>
+          <h1 className="brand"><Link href="/">Pulso</Link></h1>
           <p className="lede">
-            Mercado de predicción. Apostás SOL de devnet a que sí o a que no.
-            Quienes aciertan se reparten el pozo.
+            Proponés un mercado y queda en revisión. No se abre solo.
+            Cuando un administrador lo lista, aparece el libro de compra y venta.
           </p>
         </div>
         <WalletMultiButton />
       </header>
       <section className="grid">
-        <form className="card" onSubmit={onCreate}>
-          <p className="kicker">Nuevo mercado</p>
+        <form className="card" onSubmit={onPropose}>
+          <p className="kicker">Proponer</p>
           <label>
             Pregunta
-            <input
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder="¿El demo cierra en sí?"
-              required
-            />
-          </label>
-          <label>
-            Descripción
-            <textarea
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Contexto para quien llega sin leer el código. Se guarda en Supabase."
-            />
-          </label>
-          <label>
-            Categoría
-            <select value={category} onChange={(event) => setCategory(event.target.value)}>
-              <option value="demo">demo</option>
-              <option value="cripto">cripto</option>
-              <option value="mundo">mundo</option>
-              <option value="deporte">deporte</option>
-            </select>
+            <input value={question} onChange={(event) => setQuestion(event.target.value)} required />
           </label>
           <label>
             Cierra en minutos
-            <input
-              type="number"
-              min={1}
-              max={20000}
-              value={minutes}
-              onChange={(event) => setMinutes(Number(event.target.value))}
-            />
+            <input type="number" min={1} max={20000} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
           </label>
           <button className="btn" disabled={pending} type="submit">
-            {pending ? "Creando…" : "Crear mercado"}
+            {pending ? "Enviando…" : "Dejar propuesta"}
           </button>
+          <p className="note">Esto no crea el mercado ni el libro.</p>
           {error ? <p className="error">{error}</p> : null}
         </form>
-        <div className="market-list">
-          {markets.length === 0 ? (
-            <p className="note">Todavía no hay mercados en este programa.</p>
-          ) : null}
-          {markets.map((market) => {
-            const yes = impliedYes(market);
-            const info = meta.get(market.address);
-            return (
-              <Link className="market-card" key={market.address} href={`/market/${market.address}`}>
-                <p className="kicker">
-                  {info?.category ?? "on-chain"} · {closesIn(market.closeUnix)} · {shortKey(market.creator)}
-                </p>
-                <h2>{market.question}</h2>
-                <div className="odds">
-                  <div className="odd yes"><span>Sí</span><b>{cents(yes)}</b></div>
-                  <div className="odd no"><span>No</span><b>{cents(1 - yes)}</b></div>
-                </div>
-                <p className="note">Pozo {sol(market.yesPool + market.noPool)} SOL</p>
-              </Link>
-            );
-          })}
+        <div className="stack">
+          <section className="market-list">
+            <p className="kicker">Mercados abiertos</p>
+            {markets.filter((market) => market.outcome === 0).length === 0 ? (
+              <p className="note">Todavía no hay mercados listados.</p>
+            ) : null}
+            {markets.filter((market) => market.outcome === 0).map((market) => {
+              const book = orders.filter((order) => order.market === market.address && order.side === 1);
+              const bid = Math.max(0, ...book.filter((order) => order.isBid).map((order) => order.priceCents));
+              const ask = book.filter((order) => !order.isBid).map((order) => order.priceCents);
+              const bestAsk = ask.length ? Math.min(...ask) : 0;
+              return (
+                <Link className="market-card" key={market.address} href={`/market/${market.address}`}>
+                  <p className="kicker">{closesIn(market.closeUnix)}</p>
+                  <h2>{market.question}</h2>
+                  <div className="odds">
+                    <div className="odd yes"><span>Compra sí</span><b>{bid ? `${bid}¢` : "—"}</b></div>
+                    <div className="odd no"><span>Venta sí</span><b>{bestAsk ? `${bestAsk}¢` : "—"}</b></div>
+                  </div>
+                </Link>
+              );
+            })}
+          </section>
+          <section className="card">
+            <p className="kicker">Propuestas</p>
+            {proposals.length === 0 ? <p className="note">No hay propuestas esperando.</p> : null}
+            {proposals.map((proposal) => (
+              <div className="book-row" key={proposal.address}>
+                <span>{shortKey(proposal.proposer)}</span>
+                <span>{proposal.question}</span>
+                {isAdmin ? (
+                  <button className="btn" disabled={pending} onClick={() => list(proposal.address)} type="button">
+                    Listar
+                  </button>
+                ) : (
+                  <span>en revisión</span>
+                )}
+              </div>
+            ))}
+          </section>
         </div>
       </section>
       <p className="footer">
@@ -175,7 +166,7 @@ export function Home() {
         <a href={`https://explorer.solana.com/address/${PROGRAM_ID.toBase58()}?cluster=devnet`}>
           {PROGRAM_ID.toBase58()}
         </a>
-        . Cambia la wallet a Devnet antes de firmar.
+        . Wallet en Devnet.
       </p>
     </main>
   );

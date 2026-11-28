@@ -5,155 +5,62 @@ import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { cents, closesIn, outcomeLabel, shortKey, sol } from "@/lib/format";
+import { closesIn, outcomeLabel, shortKey, sol } from "@/lib/format";
 import {
-  OUTCOME_NONE,
-  OUTCOME_NO,
-  OUTCOME_YES,
   SIDE_NO,
   SIDE_YES,
-  betIx,
-  claimIx,
+  cancelOrderIx,
+  fetchAdmin,
   fetchMarket,
+  fetchOrders,
   fetchPosition,
-  impliedYes,
-  previewPayout,
-  questionHash,
+  mintSetIx,
+  placeOrderIx,
+  quoteLamports,
+  redeemIx,
   resolveIx,
   sendIx,
+  takeOrderIx,
   type MarketAccount,
+  type OrderAccount,
   type PositionAccount,
 } from "@/lib/pulso";
-import {
-  loadActivity,
-  loadMarketMeta,
-  logActivity,
-  supabase,
-  type ActivityRow,
-  type MarketMeta,
-} from "@/lib/supabase";
 
 export function MarketView({ address }: { address: string }) {
   const wallet = useWallet();
   const [market, setMarket] = useState<MarketAccount | null>(null);
-  const [meta, setMeta] = useState<MarketMeta | null>(null);
+  const [orders, setOrders] = useState<OrderAccount[]>([]);
   const [position, setPosition] = useState<PositionAccount | null>(null);
-  const [activity, setActivity] = useState<ActivityRow[]>([]);
-  const [amount, setAmount] = useState("0.05");
+  const [admin, setAdmin] = useState<string | null>(null);
+  const [side, setSide] = useState(SIDE_YES);
+  const [isBid, setIsBid] = useState(true);
+  const [price, setPrice] = useState(50);
+  const [shares, setShares] = useState(20);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   async function refresh() {
-    const next = await fetchMarket(address);
-    setMarket(next);
-    const info = await loadMarketMeta([address]);
-    setMeta(info.get(address) ?? null);
-    setActivity(await loadActivity(address));
-    if (wallet.publicKey) {
-      setPosition(await fetchPosition(address, wallet.publicKey));
-    } else {
-      setPosition(null);
-    }
+    const [nextMarket, nextOrders, nextAdmin] = await Promise.all([
+      fetchMarket(address),
+      fetchOrders(address),
+      fetchAdmin(),
+    ]);
+    setMarket(nextMarket);
+    setOrders(nextOrders);
+    setAdmin(nextAdmin);
+    if (wallet.publicKey) setPosition(await fetchPosition(address, wallet.publicKey));
   }
 
   useEffect(() => {
     refresh().catch((err: unknown) => setError(message(err)));
   }, [address, wallet.publicKey]);
 
-  useEffect(() => {
-    const db = supabase();
-    if (!db) return;
-    const channel = db
-      .channel(`activity-${address}`)
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "activity", filter: `market=eq.${address}` },
-        () => {
-          loadActivity(address).then(setActivity).catch(() => undefined);
-        },
-      )
-      .subscribe();
-    return () => {
-      db.removeChannel(channel);
-    };
-  }, [address]);
-
-  async function bet(side: number) {
-    if (!wallet.publicKey || !market) return;
-    setError("");
-    setPending(true);
-    try {
-      const lamports = BigInt(Math.round(Number(amount) * 1_000_000_000));
-      const hash = questionHash(market.question);
-      const signature = await sendIx(
-        wallet,
-        betIx(
-          wallet.publicKey,
-          new PublicKey(address),
-          new PublicKey(market.creator),
-          hash,
-          side,
-          lamports,
-        ),
-      );
-      await logActivity({
-        market: address,
-        wallet: wallet.publicKey.toBase58(),
-        kind: "bet",
-        amount: Number(lamports),
-        side,
-        signature,
-      });
-      await refresh();
-    } catch (err) {
-      setError(message(err));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function resolve(outcome: number) {
-    if (!wallet.publicKey) return;
+  async function run(instruction: ReturnType<typeof mintSetIx>) {
+    if (!wallet.publicKey || !wallet.sendTransaction || !market) return;
     setPending(true);
     setError("");
     try {
-      const signature = await sendIx(
-        wallet,
-        resolveIx(wallet.publicKey, new PublicKey(address), outcome),
-      );
-      await logActivity({
-        market: address,
-        wallet: wallet.publicKey.toBase58(),
-        kind: "resolve",
-        amount: null,
-        side: outcome,
-        signature,
-      });
-      await refresh();
-    } catch (err) {
-      setError(message(err));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function claim() {
-    if (!wallet.publicKey) return;
-    setPending(true);
-    setError("");
-    try {
-      const signature = await sendIx(
-        wallet,
-        claimIx(wallet.publicKey, new PublicKey(address)),
-      );
-      await logActivity({
-        market: address,
-        wallet: wallet.publicKey.toBase58(),
-        kind: "claim",
-        amount: null,
-        side: null,
-        signature,
-      });
+      await sendIx(wallet, instruction);
       await refresh();
     } catch (err) {
       setError(message(err));
@@ -171,82 +78,141 @@ export function MarketView({ address }: { address: string }) {
     );
   }
 
-  const yes = impliedYes(market);
-  const lamports = BigInt(Math.round((Number(amount) || 0) * 1_000_000_000));
-  const open = market.outcome === OUTCOME_NONE && market.closeUnix * 1000 > Date.now();
-  const canResolve =
-    wallet.publicKey?.toBase58() === market.creator &&
-    market.outcome === OUTCOME_NONE &&
-    market.closeUnix * 1000 <= Date.now();
-  const payoutYes = lamports > 0n ? previewPayout(market, SIDE_YES, lamports) : 0n;
-  const payoutNo = lamports > 0n ? previewPayout(market, SIDE_NO, lamports) : 0n;
+  const key = new PublicKey(address);
+  const open = market.outcome === 0 && market.closeUnix * 1000 > Date.now();
+  const isAdmin = wallet.publicKey?.toBase58() === admin;
+  const visible = orders.filter((order) => order.side === side);
+  const bids = visible.filter((order) => order.isBid).sort((a, b) => b.priceCents - a.priceCents);
+  const asks = visible.filter((order) => !order.isBid).sort((a, b) => a.priceCents - b.priceCents);
 
   return (
     <main className="shell sheet">
       <header className="top">
         <div>
-          <p className="kicker">
-            <Link href="/">Pulso</Link> · {meta?.category ?? "on-chain"} · {closesIn(market.closeUnix)}
-          </p>
+          <p className="kicker"><Link href="/">Pulso</Link> · {closesIn(market.closeUnix)} · {outcomeLabel(market.outcome)}</p>
           <h1>{market.question}</h1>
-          <p className="lede">{meta?.description || "Sin descripción en Supabase."}</p>
+          <p className="lede">Un contrato de sí paga 0.001 SOL si gana. El precio es el centavo del libro.</p>
         </div>
         <WalletMultiButton />
       </header>
-      <section className="odds">
-        <div className="odd yes"><span>Sí</span><b>{cents(yes)}</b><span>{sol(market.yesPool)} SOL</span></div>
-        <div className="odd no"><span>No</span><b>{cents(1 - yes)}</b><span>{sol(market.noPool)} SOL</span></div>
+      <section className="actions">
+        <button className={side === SIDE_YES ? "btn yes" : "btn ghost"} onClick={() => setSide(SIDE_YES)} type="button">Libro sí</button>
+        <button className={side === SIDE_NO ? "btn no" : "btn ghost"} onClick={() => setSide(SIDE_NO)} type="button">Libro no</button>
       </section>
-      <section className="card">
-        <p className="kicker">{outcomeLabel(market.outcome)} · creador {shortKey(market.creator)}</p>
-        {open ? (
-          <>
-            <label>
-              Apuesta en SOL
-              <input value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
-            </label>
-            <div className="actions">
-              <button className="btn yes" disabled={pending} onClick={() => bet(SIDE_YES)} type="button">
-                Sí · cobrás {sol(payoutYes)}
-              </button>
-              <button className="btn no" disabled={pending} onClick={() => bet(SIDE_NO)} type="button">
-                No · cobrás {sol(payoutNo)}
-              </button>
-            </div>
-          </>
-        ) : null}
-        {canResolve ? (
+      <section className="book">
+        <Book title="Compras" rows={bids} pending={pending} mine={wallet.publicKey?.toBase58()} onTake={(order) => run(takeOrderIx({
+          taker: wallet.publicKey!,
+          maker: new PublicKey(order.owner),
+          market: key,
+          order: new PublicKey(order.address),
+          fillShares: order.sharesRemaining,
+        }))} onCancel={(order) => run(cancelOrderIx(wallet.publicKey!, key, new PublicKey(order.address)))} />
+        <Book title="Ventas" rows={asks} pending={pending} mine={wallet.publicKey?.toBase58()} onTake={(order) => run(takeOrderIx({
+          taker: wallet.publicKey!,
+          maker: new PublicKey(order.owner),
+          market: key,
+          order: new PublicKey(order.address),
+          fillShares: order.sharesRemaining,
+        }))} onCancel={(order) => run(cancelOrderIx(wallet.publicKey!, key, new PublicKey(order.address)))} />
+      </section>
+      {open ? (
+        <section className="card">
+          <p className="kicker">Dejar una orden en el libro</p>
           <div className="actions">
-            <button className="btn yes" disabled={pending} onClick={() => resolve(OUTCOME_YES)} type="button">Resolver sí</button>
-            <button className="btn no" disabled={pending} onClick={() => resolve(OUTCOME_NO)} type="button">Resolver no</button>
+            <button className={isBid ? "btn yes" : "btn ghost"} onClick={() => setIsBid(true)} type="button">Comprar</button>
+            <button className={!isBid ? "btn no" : "btn ghost"} onClick={() => setIsBid(false)} type="button">Vender</button>
           </div>
-        ) : null}
-        {position && market.outcome !== OUTCOME_NONE && !position.claimed ? (
-          <button className="btn" disabled={pending} onClick={claim} type="button">
-            Cobrar
-          </button>
-        ) : null}
-        {position?.claimed ? <p className="note">Ya cobraste esta posición.</p> : null}
-        {position ? (
+          <label>
+            Precio en centavos
+            <input type="number" min={1} max={99} value={price} onChange={(event) => setPrice(Number(event.target.value))} />
+          </label>
+          <label>
+            Contratos
+            <input type="number" min={1} value={shares} onChange={(event) => setShares(Number(event.target.value))} />
+          </label>
           <p className="note">
-            Tu posición: {sol(position.yesStake)} SOL al sí, {sol(position.noStake)} SOL al no.
+            {isBid
+              ? `Bloquea ${sol(quoteLamports(BigInt(shares || 0), price))} SOL hasta que alguien te venda.`
+              : "Tenés que tener los contratos. Emití un par sí/no si todavía no."}
           </p>
-        ) : null}
-        {error ? <p className="error">{error}</p> : null}
-      </section>
-      <section className="card">
-        <p className="kicker">Actividad</p>
-        {activity.length === 0 ? <p className="note">Supabase todavía no tiene movimientos de este mercado.</p> : null}
-        <ul className="feed">
-          {activity.map((row) => (
-            <li key={row.id}>
-              <span>{shortKey(row.wallet)} · {row.kind}{row.side === 1 ? " sí" : row.side === 2 ? " no" : ""}</span>
-              <span>{row.amount ? `${sol(BigInt(row.amount))} SOL` : ""}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+          <div className="actions">
+            <button
+              className="btn"
+              disabled={pending || !wallet.publicKey}
+              onClick={() => run(placeOrderIx({
+                owner: wallet.publicKey!,
+                market: key,
+                orderId: market.nextOrderId,
+                side,
+                isBid,
+                priceCents: price,
+                shares: BigInt(shares),
+              }))}
+              type="button"
+            >
+              Poner en el libro
+            </button>
+            <button
+              className="btn ghost"
+              disabled={pending || !wallet.publicKey}
+              onClick={() => run(mintSetIx(wallet.publicKey!, key, 100n))}
+              type="button"
+            >
+              Emitir 100 pares (0.1 SOL)
+            </button>
+          </div>
+          {position ? (
+            <p className="note">Tenés {position.yesShares.toString()} sí y {position.noShares.toString()} no.</p>
+          ) : null}
+        </section>
+      ) : null}
+      {isAdmin && market.outcome === 0 && market.closeUnix * 1000 <= Date.now() ? (
+        <div className="actions">
+          <button className="btn yes" disabled={pending} onClick={() => run(resolveIx(wallet.publicKey!, key, 1))} type="button">Resolver sí</button>
+          <button className="btn no" disabled={pending} onClick={() => run(resolveIx(wallet.publicKey!, key, 2))} type="button">Resolver no</button>
+        </div>
+      ) : null}
+      {market.outcome !== 0 && wallet.publicKey ? (
+        <button className="btn" disabled={pending} onClick={() => run(redeemIx(wallet.publicKey!, key))} type="button">
+          Cobrar contratos ganadores
+        </button>
+      ) : null}
+      {error ? <p className="error">{error}</p> : null}
     </main>
+  );
+}
+
+function Book({
+  title,
+  rows,
+  mine,
+  pending,
+  onTake,
+  onCancel,
+}: {
+  title: string;
+  rows: OrderAccount[];
+  mine?: string;
+  pending: boolean;
+  onTake: (order: OrderAccount) => void;
+  onCancel: (order: OrderAccount) => void;
+}) {
+  return (
+    <div className="card">
+      <p className="kicker">{title}</p>
+      {rows.length === 0 ? <p className="note">Sin órdenes.</p> : null}
+      {rows.map((order) => (
+        <div className="book-row" key={order.address}>
+          <span>{order.priceCents}¢</span>
+          <span>{order.sharesRemaining.toString()} · {shortKey(order.owner)}</span>
+          {mine === order.owner ? (
+            <button className="btn ghost" disabled={pending} onClick={() => onCancel(order)} type="button">Cancelar</button>
+          ) : (
+            <button className="btn" disabled={pending || !mine} onClick={() => onTake(order)} type="button">Tomar</button>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
