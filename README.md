@@ -12,6 +12,8 @@ The program stores the question, the pools, and the payout rules. Supabase store
 
 Explorer: https://explorer.solana.com/address/4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x?cluster=devnet
 
+Live demo: https://pulso-mu-tawny.vercel.app
+
 Instructions: `create_market`, `bet`, `resolve`, `claim`.
 
 Resolution is the market creator, and only after `close_unix`. If the winning side has no bets, every staker is refunded. A winner's claim is `user_shares / side_shares * (yes_pool + no_pool)`. Integer dust stays in the vault.
