@@ -276,7 +276,6 @@ export function MarketView({ address }: { address: string }) {
               </p>
             </div>
           </div>
-          <p className="pm-sentence">{face.rule} Fuente: {face.source}. Sin oráculo. Lo marca el administrador.</p>
         </header>
 
         {banner ? <p className="pm-error" style={{ marginBottom: 12 }}>{banner}</p> : null}
@@ -470,6 +469,12 @@ export function MarketView({ address }: { address: string }) {
             {tradeError ? <p className="pm-error">{tradeError}</p> : null}
           </aside>
         </div>
+        <section className="event-rules">
+          <h2>Reglas del evento</h2>
+          <p>{face.rule}</p>
+          <p>Fuente: {face.source}.</p>
+          <p>Sin oráculo. El administrador marca el resultado una sola vez, después del cierre. El programa no lee esa fuente.</p>
+        </section>
         <Comments market={address} />
       </div>
     </Shell>

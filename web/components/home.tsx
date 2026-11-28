@@ -132,7 +132,7 @@ function Board() {
           ) : null}
           {rest.length > 0 ? (
             <>
-              <p className="section-title">{category === "Tendencia" ? "Más mercados" : category}</p>
+              <p className="section-title">{category === "Tendencia" ? "Mercados populares" : category}</p>
               <div className="market-grid">
                 {rest.map((row) => (
                   <MarketCard key={row.market.address} row={row} samples={tapes[row.market.address] ?? []} />
@@ -186,21 +186,20 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
   );
 }
 
-function MarketCard({ row, samples }: { row: Row; samples: number[] }) {
+function MarketCard({ row }: { row: Row; samples: number[] }) {
   const { yes, no } = outcomePrices(row.bid, row.noBid);
   const face = faceFor(row.market.question);
   return (
-    <Link className="market-card" href={`/market/${row.market.address}`}>
-      <div className="title-row">
-        <img className="cover" src={face.image} alt="" />
-        <h2>{row.market.question}</h2>
-      </div>
-      <p className="note">{closesIn(row.market.closeUnix)} · {row.size.toLocaleString("es")} en libro</p>
-      <PriceChart samples={samples.length > 0 ? samples : (row.bid ? [row.bid] : [])} label="Precio del libro" />
-      <div className="quote-row">
-        <span className="quote yes"><span>{face.yes}</span><b>{centsLabel(yes)}</b></span>
-        <span className="quote no"><span>{face.no}</span><b>{centsLabel(no)}</b></span>
-      </div>
+    <Link className="pop-card" href={`/market/${row.market.address}`}>
+      <span className="pop-photo" style={{ backgroundImage: `url(${face.image})` }}>
+        <span>{face.category}</span>
+      </span>
+      <h2>{row.market.question}</h2>
+      <span className="pop-sides">
+        <span className="yes">Sí {centsLabel(yes)}</span>
+        <span className="no">No {centsLabel(no)}</span>
+      </span>
+      <p>{closesIn(row.market.closeUnix)}</p>
     </Link>
   );
 }

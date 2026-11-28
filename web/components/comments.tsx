@@ -34,12 +34,11 @@ export function Comments({ market }: { market: string }) {
 
   return (
     <section className="pm-comments">
-      <h2>Comentarios</h2>
+      <h2>Discusión</h2>
       <form onSubmit={onSubmit}>
-        <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Qué ves en este libro" maxLength={280} />
+        <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Escribe un comentario" maxLength={280} />
         <button type="submit">Publicar</button>
       </form>
-      {notes.length === 0 ? <p>Nadie ha escrito todavía.</p> : null}
       <ul>
         {notes.map((note) => (
           <li key={note.id}>
