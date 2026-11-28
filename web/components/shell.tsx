@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { readDesk } from "@/lib/desk";
 import { shortKey } from "@/lib/format";
+import { readProfile } from "@/lib/profile";
 
 export const CATEGORIES = ["Tendencia", "Cripto", "Deportes", "Política"] as const;
 export type BoardCategory = (typeof CATEGORIES)[number];
@@ -30,6 +31,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
   const [query, setQueryState] = useState("");
   const [category, setCategory] = useState<BoardCategory>("Tendencia");
   const [address, setAddress] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search).get("q") ?? "";
@@ -37,7 +39,10 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
   }, [path]);
 
   useEffect(() => {
-    const pull = () => setAddress(readDesk()?.publicKey.toBase58() ?? null);
+    const pull = () => {
+      setAddress(readDesk()?.publicKey.toBase58() ?? null);
+      setName(readProfile()?.displayName ?? null);
+    };
     pull();
     window.addEventListener("focus", pull);
     const timer = window.setInterval(pull, 2000);
@@ -77,6 +82,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                 </Link>
                 <nav className="top-links" aria-label="Pulso">
                   <Link href="/" aria-current={path === "/" ? "page" : undefined}>Mercados</Link>
+                  <Link href="/entrar" aria-current={path === "/entrar" ? "page" : undefined}>Entrar</Link>
                   <Link href="/cuenta" aria-current={path === "/cuenta" ? "page" : undefined}>Tu cuenta</Link>
                 </nav>
               </div>
@@ -93,8 +99,14 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                 />
               </form>
               <div className="top-right">
-                <Link className="account-link" href="/cuenta" data-on={address ? "true" : "false"}>
-                  {address ? shortKey(address) : "Tu cuenta"}
+                <Link
+                  className="account-link"
+                  href="/cuenta"
+                  data-on={address ? "true" : "false"}
+                  style={name ? { fontFamily: "var(--font-sans), sans-serif", fontWeight: 600 } : undefined}
+                  title={name ? address ?? undefined : undefined}
+                >
+                  {name ?? (address ? shortKey(address) : "Tu cuenta")}
                 </Link>
               </div>
             </header>

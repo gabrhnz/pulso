@@ -6,6 +6,7 @@ import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
 import { createDesk, readDesk } from "@/lib/desk";
 import { sol } from "@/lib/format";
+import { readProfile, type Profile } from "@/lib/profile";
 import {
   connection,
   fetchMarkets,
@@ -29,6 +30,8 @@ export function AccountDesk() {
   const [bookError, setBookError] = useState("");
   const [booksReady, setBooksReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileReady, setProfileReady] = useState(false);
 
   async function load(pubkey: string) {
     const { PublicKey } = await import("@solana/web3.js");
@@ -64,6 +67,16 @@ export function AccountDesk() {
       setBooksReady(true);
     }
   }
+
+  useEffect(() => {
+    const pull = () => {
+      setProfile(readProfile());
+      setProfileReady(true);
+    };
+    pull();
+    window.addEventListener("focus", pull);
+    return () => window.removeEventListener("focus", pull);
+  }, []);
 
   useEffect(() => {
     const desk = readDesk();
@@ -122,6 +135,40 @@ export function AccountDesk() {
             Es una wallet de navegador para devnet, no para dinero real.
           </p>
         </header>
+        {profile ? (
+          <section className="pm-card">
+            <p className="pm-kicker">Nombre</p>
+            <p style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.03em" }}>{profile.displayName}</p>
+            <p className="pm-note">
+              X{" "}
+              <a className="pm-yes" href={`https://x.com/${profile.x}`} target="_blank" rel="noreferrer">
+                @{profile.x}
+              </a>
+              {" · "}
+              Instagram{" "}
+              <a className="pm-yes" href={`https://instagram.com/${profile.instagram}`} target="_blank" rel="noreferrer">
+                @{profile.instagram}
+              </a>
+              {" · "}
+              TikTok{" "}
+              <a className="pm-yes" href={`https://www.tiktok.com/@${profile.tiktok}`} target="_blank" rel="noreferrer">
+                @{profile.tiktok}
+              </a>
+            </p>
+          </section>
+        ) : profileReady ? (
+          <section className="pm-card">
+            <p className="pm-kicker">Perfil</p>
+            <p className="pm-note">Falta el nombre o alguna red. Este perfil sigue incompleto en este navegador.</p>
+            <Link
+              className="pm-btn pm-btn-yes pm-create"
+              href="/entrar"
+              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
+            >
+              Entrar
+            </Link>
+          </section>
+        ) : null}
         {!address ? (
           <button className="pm-btn pm-btn-yes pm-create" onClick={onCreate} type="button">
             Crear wallet

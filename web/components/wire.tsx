@@ -69,7 +69,7 @@ export function useWire(): WireItem[] {
     }
 
     void tick();
-    timer = window.setInterval(() => void tick(), 13000);
+    timer = window.setInterval(() => void tick(), 15_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -89,6 +89,7 @@ export function Wire({
   return (
     <div className="wire">
       <p className="section-title">Noticias</p>
+      <p className="social-hint">Mercado de predicción social</p>
       {rows.length === 0 ? (
         loaded ? (
           <p className="note">Sin novedades en los mercados.</p>

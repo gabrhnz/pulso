@@ -59,7 +59,7 @@ function Board() {
   const [question, setQuestion] = useState("");
   const [minutes, setMinutes] = useState(120);
   const [error, setError] = useState("");
-  const [slow, setSlow] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
 
   async function refresh() {
@@ -73,7 +73,7 @@ function Board() {
     setMarkets(nextMarkets);
     setProposals(nextProposals.filter((item) => item.status === 0));
     setOrders(books.flat());
-    setSlow(false);
+    setFailed(false);
   }
 
   useEffect(() => {
@@ -82,20 +82,28 @@ function Board() {
 
   useEffect(() => {
     let alive = true;
+    let slowTimer = 0;
     const pull = () => {
+      window.clearTimeout(slowTimer);
+      slowTimer = window.setTimeout(() => {
+        if (alive) setFailed(true);
+      }, 15_000);
       refresh()
         .then(() => {
-          if (alive) setSlow(false);
+          window.clearTimeout(slowTimer);
+          if (alive) setFailed(false);
         })
-        .catch((err: unknown) => {
-          if (alive && rateLimited(err)) setSlow(true);
+        .catch(() => {
+          window.clearTimeout(slowTimer);
+          if (alive) setFailed(true);
         });
     };
     pull();
-    const timer = window.setInterval(pull, 13000);
+    const timer = window.setInterval(pull, 15_000);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      window.clearTimeout(slowTimer);
     };
   }, []);
 
@@ -160,8 +168,10 @@ function Board() {
       setQuestion("");
       await refresh();
     } catch (err) {
-      if (rateLimited(err)) setSlow(true);
-      else setError(message(err));
+      if (quietFailure(err)) {
+        setError("");
+        setFailed(true);
+      } else setError(message(err));
     } finally {
       setPending(false);
     }
@@ -179,8 +189,10 @@ function Board() {
       else await sendIx(wallet, ix);
       await refresh();
     } catch (err) {
-      if (rateLimited(err)) setSlow(true);
-      else setError(message(err));
+      if (quietFailure(err)) {
+        setError("");
+        setFailed(true);
+      } else setError(message(err));
     } finally {
       setPending(false);
     }
@@ -189,21 +201,22 @@ function Board() {
   const isAdmin = !!admin && (deskOn ?? wallet.publicKey?.toBase58()) === admin;
   const featured = visible[0];
   const rest = visible.slice(1);
+  const empty = markets !== null && visible.length === 0;
+  const status = failed
+    ? "Devnet está lento. Reintentando."
+    : empty
+      ? query.trim()
+        ? "Ningún mercado coincide con esa búsqueda."
+        : category === "Tendencia"
+          ? "Todavía no hay mercados abiertos."
+          : `No hay mercados de ${category} ahora.`
+      : "";
 
   return (
       <div className="board">
         <div className="board-main" aria-busy={markets === null}>
-          {slow ? <p className="slow" role="status">Devnet está lento. Reintentando.</p> : null}
+          {status ? <p className={failed ? "status-line slow" : "status-line"} role="status">{status}</p> : null}
           {markets === null ? <Skeletons /> : null}
-          {markets !== null && visible.length === 0 ? (
-            <p className="note empty-board">
-              {query.trim()
-                ? "Ningún mercado coincide con esa búsqueda."
-                : category === "Tendencia"
-                  ? "Todavía no hay mercados abiertos."
-                  : `No hay mercados de ${category} ahora.`}
-            </p>
-          ) : null}
           {featured ? (
             <Featured row={featured} samples={samples[featured.market.address] ?? [featured.bid]} />
           ) : null}
@@ -219,7 +232,7 @@ function Board() {
           ) : null}
         </div>
         <div className="board-news">
-          <Wire items={wire} fallback={headlines} loaded={markets !== null} />
+          <Wire items={wire} fallback={headlines} loaded={markets !== null || failed} />
         </div>
         <div className="board-propose">
           {error ? <p className="error">{error}</p> : null}
@@ -427,6 +440,13 @@ function rateLimited(err: unknown): boolean {
   return text.includes("saturado") || /\b429\b/.test(text) || /rate limit/i.test(text) || /too many requests/i.test(text);
 }
 
+function quietFailure(err: unknown): boolean {
+  const text = err instanceof Error ? err.message : String(err ?? "");
+  return rateLimited(err) || /json-?rpc/i.test(text) || text.includes("No se pudo leer devnet");
+}
+
 function message(err: unknown): string {
-  return err instanceof Error ? err.message : "No se pudo completar.";
+  const text = err instanceof Error ? err.message : "";
+  if (!text || quietFailure(err) || text.length > 180) return "No se pudo completar.";
+  return text;
 }
