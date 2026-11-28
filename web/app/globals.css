@@ -99,7 +99,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .land-grid, .land-points { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
 .land-points { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .land-card, .land-points article { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
-.land-card img { width: 48px; height: 48px; border-radius: 12px; }
+.land-card img { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
 .land-card p, .land-points p { color: var(--muted); font-size: 13px; font-weight: 400; }
 .land-card h2, .land-points h2 { margin: 6px 0; font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
 .land-card div span { flex: 1; border-radius: 10px; padding: 8px; background: #10141b; font-size: 13px; }
@@ -185,6 +185,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 0;
 }
 .top-search input::placeholder { color: #6d7888; }
+.dash { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; width: min(1240px, calc(100% - 24px)); margin: 0 auto; }
+.dash-side { display: grid; align-content: start; gap: 4px; padding-top: 8px; }
+.dash-side a { padding: 10px 12px; border-radius: 12px; color: var(--muted); font-weight: 500; }
+.dash-side a.is-on, .dash-side a:hover { background: #161b22; color: var(--ink); }
+@media (max-width: 860px) { .dash { grid-template-columns: 1fr; } .dash-side { grid-auto-flow: column; overflow: auto; } }
+.usdc-pill {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-family: var(--font-mono), monospace;
+  font-size: 13px;
+  background: #121820;
+}
 .account-link {
   gap: 8px;
   border: 1px solid var(--line);

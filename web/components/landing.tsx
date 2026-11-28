@@ -3,10 +3,10 @@ import { OpenOnboard } from "@/components/open-onboard";
 import { SiteFooter } from "@/components/site-footer";
 
 const markets = [
-  { href: "/market/HTcWUEpcMKxxo3mrjirpxxk2UsmdZNvw1w7VSH8GrHw4", image: "/markets/falcons.svg", kicker: "Deportes", title: "Falcons o Vikings", yes: "Falcons", no: "Vikings" },
+  { href: "/market/HTcWUEpcMKxxo3mrjirpxxk2UsmdZNvw1w7VSH8GrHw4", image: "https://upload.wikimedia.org/wikipedia/commons/d/d6/Vikings_vs._Falcons_2020.png", kicker: "Deportes", title: "Falcons o Vikings", yes: "Falcons", no: "Vikings" },
   { href: "/market/Ppw4TGoB2ee54XxJQpQxhFwcCMbGga8ZwPvhmFP1dKq", image: "/markets/madrid.svg", kicker: "Deportes", title: "Madrid o Alavés", yes: "Madrid", no: "Alavés" },
-  { href: "/market/HpV1GZDnJooMB84JbwHUhCTD6VkvriF1saga3bG1kfhA", image: "/markets/btc.svg", kicker: "Cripto", title: "BTC sobre 95.000", yes: "Arriba", no: "Abajo" },
-  { href: "/market/8o5Qkt2NecM9zKVuEqJM4FAxGZ3k2wdeYfYMhwrMvpci", image: "/markets/feijoo.svg", kicker: "Política", title: "Feijóo, presidente", yes: "Feijóo", no: "Otro" },
+  { href: "/market/HpV1GZDnJooMB84JbwHUhCTD6VkvriF1saga3bG1kfhA", image: "https://upload.wikimedia.org/wikipedia/commons/4/46/Bitcoin.svg", kicker: "Cripto", title: "BTC sobre 95.000", yes: "Arriba", no: "Abajo" },
+  { href: "/market/8o5Qkt2NecM9zKVuEqJM4FAxGZ3k2wdeYfYMhwrMvpci", image: "https://upload.wikimedia.org/wikipedia/commons/5/57/ALBERTO_N%C3%9A%C3%91EZ_FEIJ%C3%93O.jpg", kicker: "Política", title: "Feijóo, presidente", yes: "Feijóo", no: "Otro" },
 ];
 
 export function Landing() {

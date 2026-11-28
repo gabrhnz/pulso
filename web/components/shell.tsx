@@ -7,6 +7,7 @@ import { createContext, useContext, useEffect, useState, type FormEvent, type Re
 import { readDesk, signOutDesk } from "@/lib/desk";
 import { shortKey } from "@/lib/format";
 import { readProfile } from "@/lib/profile";
+import { formatUsdc, readUsdcBalance } from "@/lib/usdc";
 
 export const CATEGORIES = ["Tendencia", "Cripto", "Deportes", "Política"] as const;
 export type BoardCategory = (typeof CATEGORIES)[number];
@@ -34,6 +35,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
   const [address, setAddress] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const [usdc, setUsdc] = useState<bigint | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search).get("q") ?? "";
@@ -42,8 +44,14 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
 
   useEffect(() => {
     const pull = () => {
-      setAddress(readDesk()?.publicKey.toBase58() ?? null);
+      const desk = readDesk();
+      setAddress(desk?.publicKey.toBase58() ?? null);
       setName(readProfile()?.displayName ?? null);
+      if (!desk) {
+        setUsdc(null);
+        return;
+      }
+      readUsdcBalance(desk.publicKey).then(setUsdc).catch(() => setUsdc(null));
     };
     pull();
     window.addEventListener("focus", pull);
@@ -102,6 +110,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                 />
               </form>
               <div className="top-right">
+                {address ? <span className="usdc-pill">{usdc === null ? "USDC …" : `${formatUsdc(usdc)} USDC`}</span> : null}
                 {address ? (
                   <div className="wallet-menu">
                     <button
@@ -120,7 +129,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                         <Link href="/cuenta" onClick={() => setMenu(false)}>Tu cuenta</Link>
                         <Link href="/mercados" onClick={() => setMenu(false)}>Mercados</Link>
                         <Link href="/entrar" onClick={() => setMenu(false)}>Editar perfil</Link>
-                        <a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Pedir SOL de devnet</a>
+                        <a href="https://faucet.circle.com" target="_blank" rel="noreferrer">Pedir USDC de devnet</a>
                         <button type="button" onClick={() => { signOutDesk(); setMenu(false); }}>Cerrar sesión</button>
                       </div>
                     ) : null}
@@ -148,9 +157,18 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
             ) : null}
           </div>
         </div>
-        <div className={rail ? "frame has-rail" : "frame"}>
+        <div className="dash">
+          <aside className="dash-side">
+            <Link href="/" className={path === "/" ? "is-on" : ""}>Inicio</Link>
+            <Link href="/mercados" className={path === "/mercados" ? "is-on" : ""}>Mercados</Link>
+            <Link href="/cuenta" className={path === "/cuenta" ? "is-on" : ""}>Mis apuestas</Link>
+            <Link href="/reglas">Reglas</Link>
+            <Link href="/disputas">Disputas</Link>
+          </aside>
+          <div className={rail ? "frame has-rail" : "frame"}>
           <div className="stage">{children}</div>
           {rail ? <aside className="rail">{rail}</aside> : null}
+          </div>
         </div>
         <SiteFooter />
       </div>

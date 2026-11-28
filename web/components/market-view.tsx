@@ -7,11 +7,13 @@ import { useEffect, useRef, useState } from "react";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
 import { PriceChart } from "@/components/book-chart";
+import { Comments } from "@/components/comments";
 import { faceFor } from "@/lib/catalog";
 import { bookMid, pushTape, readTape } from "@/lib/tape";
 import { readDesk } from "@/lib/desk";
 import { closesIn, outcomeLabel, shortKey, sol } from "@/lib/format";
 import {
+  SHARE_LAMPORTS,
   SIDE_NO,
   SIDE_YES,
   cancelOrderIx,
@@ -88,6 +90,7 @@ export function MarketView({ address }: { address: string }) {
   const [admin, setAdmin] = useState<string | null>(null);
   const [side, setSide] = useState(SIDE_YES);
   const [isBid, setIsBid] = useState(true);
+  const [mode, setMode] = useState<"market" | "limit">("market");
   const [price, setPrice] = useState(50);
   const [shares, setShares] = useState(20);
   const [banner, setBanner] = useState("");
@@ -236,8 +239,19 @@ export function MarketView({ address }: { address: string }) {
   const noShares = position?.noShares ?? 0n;
   const face = faceFor(market.question);
   const ticketSide = side === SIDE_YES ? face.yes : face.no;
-  const priceOk = Number.isFinite(price) && price >= 1 && price <= 99;
+  const bookPrice = isBid ? bestAskPx : bestBidPx;
+  const tradePrice = mode === "market" ? bookPrice : Math.floor(price);
+  const priceOk = mode === "market" ? bookPrice > 0 : Number.isFinite(price) && price >= 1 && price <= 99;
   const sizeOk = Number.isFinite(shares) && shares >= 1;
+  const budget = sizeOk ? Math.floor(shares) : 0;
+  const contracts = tradePrice > 0 ? Math.max(1, Math.floor((budget * 100) / tradePrice)) : 0;
+  const shareCount = BigInt(contracts);
+  const cost = priceOk ? quoteLamports(shareCount, tradePrice) : 0n;
+  const payout = shareCount * SHARE_LAMPORTS;
+  void payout;
+  const usdcCost = (contracts * tradePrice) / 100;
+  const usdcPayout = contracts;
+  const usdcGain = Math.max(0, usdcPayout - usdcCost);
   const last = tape.length > 0 ? tape[tape.length - 1] : null;
   const sizes = [5, 10, 20];
 
@@ -360,59 +374,76 @@ export function MarketView({ address }: { address: string }) {
           </section>
 
           <aside className="pm-col pm-ticket">
-            <div className="pm-text-tabs" role="tablist" aria-label="Orden">
+            <div className="pm-text-tabs" role="tablist" aria-label="Comprar o vender">
               <button type="button" role="tab" aria-selected={isBid} className={isBid ? "is-on buy" : ""} onClick={() => setIsBid(true)}>Comprar</button>
               <button type="button" role="tab" aria-selected={!isBid} className={!isBid ? "is-on sell" : ""} onClick={() => setIsBid(false)}>Vender</button>
             </div>
+            <div className="pm-text-tabs" role="tablist" aria-label="Tipo de orden">
+              <button type="button" role="tab" aria-selected={mode === "market"} className={mode === "market" ? "is-on buy" : ""} onClick={() => setMode("market")}>Mercado</button>
+              <button type="button" role="tab" aria-selected={mode === "limit"} className={mode === "limit" ? "is-on buy" : ""} onClick={() => setMode("limit")}>Límite</button>
+            </div>
             {open ? (
               <>
-                <label>
-                  Precio (¢)
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    step={1}
-                    value={price}
-                    onChange={(event) => setPrice(Number(event.target.value))}
-                  />
-                </label>
+                {mode === "limit" ? (
+                  <label>
+                    Precio límite (¢)
+                    <input type="number" min={1} max={99} step={1} value={price} onChange={(event) => setPrice(Number(event.target.value))} />
+                  </label>
+                ) : (
+                  <p className="pm-note">Precio del libro: {bookPrice ? `${bookPrice}¢` : "sin liquidez en ese lado"}.</p>
+                )}
                 <div className="pm-size">
-                  <span>Tamaño</span>
-                  <div className="pm-chips" role="group" aria-label="Tamaño">
+                  <span>USDC</span>
+                  <div className="pm-chips" role="group" aria-label="Monto en USDC">
                     {sizes.map((size) => (
-                      <button
-                        key={size}
-                        type="button"
-                        className={shares === size ? "pm-chip is-on" : "pm-chip"}
-                        aria-pressed={shares === size}
-                        onClick={() => setShares(size)}
-                      >
-                        {size}
-                      </button>
+                      <button key={size} type="button" className={shares === size ? "pm-chip is-on" : "pm-chip"} aria-pressed={shares === size} onClick={() => setShares(size)}>${size}</button>
                     ))}
                   </div>
                 </div>
-                <p className="pm-note">
-                  {isBid
-                    ? `Bloquea ${sol(quoteLamports(BigInt(sizeOk ? Math.floor(shares) : 0), priceOk ? Math.floor(price) : 0))} SOL.`
-                    : "Vender usa contratos que ya tienes."}
-                </p>
+                <dl className="pm-pnl">
+                  <div><dt>Contratos</dt><dd>{contracts.toString()}</dd></div>
+                  <div><dt>Precio</dt><dd>{priceOk ? `${tradePrice}¢` : "—"}</dd></div>
+                  <div><dt>{isBid ? "Pagas" : "Recibes ahora"}</dt><dd>{usdcCost.toFixed(2)} USDC</dd></div>
+                  <div><dt>{isBid ? "Si gana, ganas" : "Si gana, dejas de cobrar"}</dt><dd>{(isBid ? usdcGain : usdcPayout).toFixed(2)} USDC</dd></div>
+                  <div><dt>{isBid ? "Si pierde, pierdes" : "Prima cobrada"}</dt><dd>{usdcCost.toFixed(2)} USDC</dd></div>
+                </dl>
+                <p className="pm-note">Saldo y cifras en USDC de devnet. El programa aún bloquea SOL: {sol(cost)} por esta orden.</p>
                 <button
                   className={isBid ? "pm-btn pm-btn-yes pm-send" : "pm-btn pm-btn-no pm-send"}
                   disabled={pending || !trader || !priceOk || !sizeOk}
-                  onClick={() => trader && buildIx(() => placeOrderIx({
-                    owner: trader,
-                    market: key,
-                    orderId: market.nextOrderId,
-                    side,
-                    isBid,
-                    priceCents: Math.floor(price),
-                    shares: BigInt(Math.floor(shares)),
-                  }))}
+                  onClick={() => {
+                    if (!trader) return;
+                    if (mode === "market") {
+                      const hit = isBid
+                        ? [...asks].sort((a, b) => a.priceCents - b.priceCents)[0]
+                        : bids[0];
+                      if (!hit) {
+                        setTradeError("No hay una orden del otro lado para tomar.");
+                        return;
+                      }
+                      const fill = shareCount < hit.sharesRemaining ? shareCount : hit.sharesRemaining;
+                      buildIx(() => takeOrderIx({
+                        taker: trader,
+                        maker: new PublicKey(hit.owner),
+                        market: key,
+                        order: new PublicKey(hit.address),
+                        fillShares: fill,
+                      }));
+                      return;
+                    }
+                    buildIx(() => placeOrderIx({
+                      owner: trader,
+                      market: key,
+                      orderId: market.nextOrderId,
+                      side,
+                      isBid,
+                      priceCents: Math.floor(price),
+                      shares: shareCount,
+                    }));
+                  }}
                   type="button"
                 >
-                  {pending ? "Firmando…" : `${isBid ? "Comprar" : "Vender"} ${ticketSide}`}
+                  {pending ? "Firmando…" : `${mode === "market" ? "Tomar" : isBid ? "Dejar compra" : "Dejar venta"} ${ticketSide}`}
                 </button>
                 {!isBid && yesShares === 0n && noShares === 0n ? (
                   <button className="pm-text" type="button" disabled={pending || !trader} onClick={() => trader && buildIx(() => mintSetIx(trader, key, 100n))}>
@@ -439,6 +470,7 @@ export function MarketView({ address }: { address: string }) {
             {tradeError ? <p className="pm-error">{tradeError}</p> : null}
           </aside>
         </div>
+        <Comments market={address} />
       </div>
     </Shell>
   );
