@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, Outfit } from "next/font/google";
+import { OnboardRoot } from "@/components/onboard-dialog";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 
@@ -25,7 +26,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="es" className={`${sans.variable} ${mono.variable}`}>
       <body className={sans.className}>
-        <Providers>{children}</Providers>
+        <Providers>
+          {children}
+          <OnboardRoot />
+        </Providers>
       </body>
     </html>
   );

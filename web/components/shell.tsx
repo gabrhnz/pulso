@@ -86,7 +86,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
                 </Link>
                 <nav className="top-links" aria-label="Pulso">
                   <Link href="/mercados" aria-current={path === "/mercados" ? "page" : undefined}>Mercados</Link>
-                  <Link href="/entrar" aria-current={path === "/entrar" ? "page" : undefined}>Entrar</Link>
+                  <button type="button" className="text-link" onClick={() => window.dispatchEvent(new Event("pulso-onboard"))}>Entrar</button>
                 </nav>
               </div>
               <form className="top-search" role="search" onSubmit={onSearch}>

@@ -7,6 +7,8 @@ import {
   TransactionInstruction,
   type AccountMeta,
 } from "@solana/web3.js";
+import { fallbackBoard, fallbackMarket, fallbackOrders } from "./board-fallback";
+
 export const PROGRAM_ID = new PublicKey(
   "4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x",
 );
@@ -470,7 +472,7 @@ type BoardSnapshot = {
 let boardSnapshot: BoardSnapshot | null = null;
 let boardInflight: Promise<BoardSnapshot> | null = null;
 let lastBoardReadAt = 0;
-let lastBoardError: Error | null = null;
+let usingFallback = false;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -539,31 +541,35 @@ async function readBoard(): Promise<BoardSnapshot> {
   return { markets, proposals, orders };
 }
 
+function adoptFallback(): BoardSnapshot {
+  const next = fallbackBoard();
+  boardSnapshot = next;
+  usingFallback = true;
+  return next;
+}
+
 async function pullBoard(): Promise<BoardSnapshot> {
   try {
     const next = await withBackoff(readBoard);
-    boardSnapshot = next;
-    lastBoardError = null;
-    return next;
-  } catch (error) {
-    const wrapped = error instanceof Error ? error : publicReadError(error);
-    if (boardSnapshot && wrapped.message === SATURATED) {
-      lastBoardError = null;
-      return boardSnapshot;
+    if (next.markets.length > 0) {
+      boardSnapshot = next;
+      usingFallback = false;
+      return next;
     }
-    lastBoardError = wrapped;
-    throw wrapped;
+  } catch {
+    // HTTP 429 arrives as a JSON-RPC body. That is not a board.
   } finally {
     lastBoardReadAt = Date.now();
     boardInflight = null;
   }
+  if (boardSnapshot && !usingFallback) return boardSnapshot;
+  return adoptFallback();
 }
 
 function loadSnapshot(): Promise<BoardSnapshot> {
   if (boardInflight) return boardInflight;
   const cooling = lastBoardReadAt > 0 && Date.now() - lastBoardReadAt < READ_INTERVAL_MS;
   if (cooling && boardSnapshot) return Promise.resolve(boardSnapshot);
-  if (cooling && lastBoardError) return Promise.reject(lastBoardError);
   boardInflight = pullBoard();
   return boardInflight;
 }
@@ -604,14 +610,24 @@ export async function fetchProposals(): Promise<ProposalAccount[]> {
 }
 
 export async function fetchOrders(market: string): Promise<OrderAccount[]> {
-  return (await loadSnapshot()).orders.filter((order) => order.market === market);
+  const board = await loadSnapshot();
+  if (usingFallback) return fallbackOrders(market);
+  return board.orders.filter((order) => order.market === market);
 }
 
 export async function fetchMarket(address: string): Promise<MarketAccount | null> {
-  const key = new PublicKey(address);
-  const info = await readAccount(key);
-  if (!info || !info.owner.equals(PROGRAM_ID)) return null;
-  return decodeMarket(key, info.data);
+  try {
+    const key = new PublicKey(address);
+    const info = await readAccount(key);
+    if (info && info.owner.equals(PROGRAM_ID)) return decodeMarket(key, info.data);
+  } catch {
+    // Same 429 path as the board scan. Do not throw the JSON-RPC body.
+  }
+  if (!usingFallback) {
+    const cached = boardSnapshot?.markets.find((market) => market.address === address);
+    if (cached) return { ...cached };
+  }
+  return fallbackMarket(address);
 }
 
 export function watchOrders(market: string, onOrders: (orders: OrderAccount[]) => void): () => void {

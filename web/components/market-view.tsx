@@ -3,10 +3,10 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
-import { DepthChart, PriceChart } from "@/components/book-chart";
+import { PriceChart } from "@/components/book-chart";
 import { faceFor } from "@/lib/catalog";
 import { bookMid, pushTape, readTape } from "@/lib/tape";
 import { readDesk } from "@/lib/desk";
@@ -98,6 +98,7 @@ export function MarketView({ address }: { address: string }) {
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [tape, setTape] = useState<number[]>([]);
   const [now, setNow] = useState(() => Date.now());
+  const asksRef = useRef<HTMLDivElement>(null);
 
   async function refreshAccount() {
     try {
@@ -136,6 +137,11 @@ export function MarketView({ address }: { address: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const node = asksRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [orders, side]);
 
   useEffect(() => {
     let previous = new Map<string, string>();
@@ -207,7 +213,7 @@ export function MarketView({ address }: { address: string }) {
     const text = banner || (checked ? "No encontramos ese mercado." : "Cargando el libro…");
     return (
       <Shell rail={<Wire items={wire} />}>
-        <div className="pm">
+        <div className="pm pm-screen">
           <Link className="pm-back" href="/mercados">Mercados</Link>
           <p className={banner ? "pm-error" : "pm-note"} style={{ marginTop: 16 }}>{text}</p>
         </div>
@@ -232,127 +238,132 @@ export function MarketView({ address }: { address: string }) {
   const ticketSide = side === SIDE_YES ? face.yes : face.no;
   const priceOk = Number.isFinite(price) && price >= 1 && price <= 99;
   const sizeOk = Number.isFinite(shares) && shares >= 1;
+  const last = tape.length > 0 ? tape[tape.length - 1] : null;
+  const sizes = [5, 10, 20];
 
   return (
     <Shell rail={<Wire items={wire} />}>
-      <div className="pm">
+      <div className="pm pm-screen">
         <Link className="pm-back" href="/mercados">Mercados</Link>
         <header className="pm-head">
           <div className="pm-title-row">
             <img className="pm-cover" src={face.image} alt="" />
-            <h1 className="pm-title">{market.question}</h1>
+            <div className="pm-title-copy">
+              <h1 className="pm-title">{market.question}</h1>
+              <p className="pm-meta">
+                <span className="pm-dot" aria-hidden="true" />
+                <span>{outcomeLabel(market.outcome)}</span>
+                <span>·</span>
+                <span>{closesIn(market.closeUnix, now)}</span>
+                <span>·</span>
+                <span>{age === null ? "sincronizando libro" : `libro hace ${age}s`}</span>
+                <span>·</span>
+                <span>{trader ? `Operas con ${shortKey(trader.toBase58())}.` : "Crea una wallet en Tu cuenta para operar."}</span>
+              </p>
+            </div>
           </div>
-          <p className="pm-meta">
-            <span className="pm-dot" aria-hidden="true" />
-            <span>{outcomeLabel(market.outcome)}</span>
-            <span>·</span>
-            <span>{closesIn(market.closeUnix, now)}</span>
-            <span>·</span>
-            <span>{age === null ? "sincronizando libro" : `libro hace ${age}s`}</span>
-          </p>
-          <p className="pm-note" style={{ marginTop: 6 }}>
-            {trader ? `Operas con ${shortKey(trader.toBase58())}.` : "Crea una wallet en Tu cuenta para operar."}
-          </p>
+          <p className="pm-sentence">{face.rule} Fuente: {face.source}. Sin oráculo. Lo marca el administrador.</p>
         </header>
 
         {banner ? <p className="pm-error" style={{ marginBottom: 12 }}>{banner}</p> : null}
 
-        <div className="pm-outcomes">
-          <button
-            className={side === SIDE_YES ? "pm-outcome yes is-on" : "pm-outcome yes"}
-            aria-pressed={side === SIDE_YES}
-            onClick={() => setSide(SIDE_YES)}
-            type="button"
-          >
-            <span>{face.yes}</span>
-            <b>{centsLabel(yesBid)}</b>
-          </button>
-          <button
-            className={side === SIDE_NO ? "pm-outcome no is-on" : "pm-outcome no"}
-            aria-pressed={side === SIDE_NO}
-            onClick={() => setSide(SIDE_NO)}
-            type="button"
-          >
-            <span>{face.no}</span>
-            <b>{centsLabel(noBid)}</b>
-          </button>
-        </div>
+        <div className="pm-desk">
+          <section className="pm-col pm-price" aria-label="Precio">
+            <div className="pm-col-top">
+              <h2>Precio</h2>
+              <span className="pm-note">{face.yes}</span>
+            </div>
+            <p className="pm-px-lg">{last === null ? "—" : last}<span>¢</span></p>
+            <PriceChart samples={tape} label="precio del libro" markBook />
+          </section>
 
-        <section className="pm-chart">
-          <PriceChart samples={tape} label="Precio medio entre la mejor compra y la mejor venta" />
-          <DepthChart orders={orders ?? []} side={side} />
-        </section>
-
-        <section className="pm-rule">
-          <p className="pm-kicker">Resolución</p>
-          <p>{face.rule}</p>
-          <p className="pm-note">Fuente: {face.source}</p>
-          <p className="pm-note">Sin oráculo. El programa no lee esa fuente. La wallet administradora marca el resultado a mano, una sola vez, después del cierre.</p>
-        </section>
-
-        <div className="pm-grid">
-          <section className="pm-book" aria-label="Libro en vivo">
-            <div className="pm-book-top">
-              <h2>Libro {ticketSide}</h2>
-              <span className="pm-note">{orders === null ? "Cargando…" : `${visible.length} órdenes`}</span>
+          <section className="pm-col pm-book" aria-label="Libro en vivo">
+            <div className="pm-col-top">
+              <div className="pm-text-tabs" role="tablist" aria-label="Contrato">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={side === SIDE_YES}
+                  className={side === SIDE_YES ? "is-on yes" : ""}
+                  onClick={() => setSide(SIDE_YES)}
+                >
+                  {face.yes} <b>{centsLabel(yesBid)}</b>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={side === SIDE_NO}
+                  className={side === SIDE_NO ? "is-on no" : ""}
+                  onClick={() => setSide(SIDE_NO)}
+                >
+                  {face.no} <b>{centsLabel(noBid)}</b>
+                </button>
+              </div>
+              <span className="pm-note">{orders === null ? "Cargando…" : `${visible.length}`}</span>
             </div>
             <div className="pm-book-head">
               <span>Precio</span>
               <span>Tamaño</span>
               <span></span>
             </div>
-            <div className="pm-book-body" aria-live="polite">
-              {orders === null ? <p className="pm-note pm-empty">Cargando órdenes…</p> : null}
-              {asks.map((order) => (
-                <Level
-                  key={order.address}
-                  order={order}
-                  kind="ask"
-                  maxSize={maxSize}
-                  flash={flash.has(order.address)}
-                  mine={trader?.toBase58()}
-                  pending={pending}
-                  onTake={() => trader && buildIx(() => takeOrderIx({
-                    taker: trader,
-                    maker: new PublicKey(order.owner),
-                    market: key,
-                    order: new PublicKey(order.address),
-                    fillShares: order.sharesRemaining,
-                  }))}
-                  onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
-                />
-              ))}
+            <div className="pm-ladder" aria-live="polite">
+              <div className="pm-asks" ref={asksRef}>
+                <span className="pm-ask-pad" />
+                {asks.map((order) => (
+                  <Level
+                    key={order.address}
+                    order={order}
+                    kind="ask"
+                    maxSize={maxSize}
+                    flash={flash.has(order.address)}
+                    mine={trader?.toBase58()}
+                    pending={pending}
+                    onTake={() => trader && buildIx(() => takeOrderIx({
+                      taker: trader,
+                      maker: new PublicKey(order.owner),
+                      market: key,
+                      order: new PublicKey(order.address),
+                      fillShares: order.sharesRemaining,
+                    }))}
+                    onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
+                  />
+                ))}
+              </div>
               <p className="pm-spread">
                 {spread === null ? "Sin cruce" : `Spread ${spread}¢`}
                 {bestBidPx && bestAskPx ? <span>compra {bestBidPx}¢ · venta {bestAskPx}¢</span> : null}
               </p>
-              {bids.map((order) => (
-                <Level
-                  key={order.address}
-                  order={order}
-                  kind="bid"
-                  maxSize={maxSize}
-                  flash={flash.has(order.address)}
-                  mine={trader?.toBase58()}
-                  pending={pending}
-                  onTake={() => trader && buildIx(() => takeOrderIx({
-                    taker: trader,
-                    maker: new PublicKey(order.owner),
-                    market: key,
-                    order: new PublicKey(order.address),
-                    fillShares: order.sharesRemaining,
-                  }))}
-                  onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
-                />
-              ))}
-              {orders !== null && visible.length === 0 ? (
-                <p className="pm-note pm-empty">Este lado no tiene órdenes.</p>
-              ) : null}
+              <div className="pm-bids">
+                {bids.map((order) => (
+                  <Level
+                    key={order.address}
+                    order={order}
+                    kind="bid"
+                    maxSize={maxSize}
+                    flash={flash.has(order.address)}
+                    mine={trader?.toBase58()}
+                    pending={pending}
+                    onTake={() => trader && buildIx(() => takeOrderIx({
+                      taker: trader,
+                      maker: new PublicKey(order.owner),
+                      market: key,
+                      order: new PublicKey(order.address),
+                      fillShares: order.sharesRemaining,
+                    }))}
+                    onCancel={() => trader && buildIx(() => cancelOrderIx(trader, key, new PublicKey(order.address)))}
+                  />
+                ))}
+              </div>
             </div>
+            {orders === null ? <p className="pm-note pm-empty">Cargando órdenes…</p> : null}
+            {orders !== null && visible.length === 0 ? <p className="pm-note pm-empty">Este lado no tiene órdenes.</p> : null}
           </section>
 
-          <aside className="pm-ticket">
-            <h2>{isBid ? "Comprar" : "Vender"} {ticketSide}</h2>
+          <aside className="pm-col pm-ticket">
+            <div className="pm-text-tabs" role="tablist" aria-label="Orden">
+              <button type="button" role="tab" aria-selected={isBid} className={isBid ? "is-on buy" : ""} onClick={() => setIsBid(true)}>Comprar</button>
+              <button type="button" role="tab" aria-selected={!isBid} className={!isBid ? "is-on sell" : ""} onClick={() => setIsBid(false)}>Vender</button>
+            </div>
             {open ? (
               <>
                 <label>
@@ -366,23 +377,29 @@ export function MarketView({ address }: { address: string }) {
                     onChange={(event) => setPrice(Number(event.target.value))}
                   />
                 </label>
-                <label>
-                  Tamaño
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={shares}
-                    onChange={(event) => setShares(Number(event.target.value))}
-                  />
-                </label>
+                <div className="pm-size">
+                  <span>Tamaño</span>
+                  <div className="pm-chips" role="group" aria-label="Tamaño">
+                    {sizes.map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        className={shares === size ? "pm-chip is-on" : "pm-chip"}
+                        aria-pressed={shares === size}
+                        onClick={() => setShares(size)}
+                      >
+                        {size}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <p className="pm-note">
                   {isBid
                     ? `Bloquea ${sol(quoteLamports(BigInt(sizeOk ? Math.floor(shares) : 0), priceOk ? Math.floor(price) : 0))} SOL.`
                     : "Vender usa contratos que ya tienes."}
                 </p>
                 <button
-                  className={isBid ? "pm-btn pm-btn-yes" : "pm-btn pm-btn-no"}
+                  className={isBid ? "pm-btn pm-btn-yes pm-send" : "pm-btn pm-btn-no pm-send"}
                   disabled={pending || !trader || !priceOk || !sizeOk}
                   onClick={() => trader && buildIx(() => placeOrderIx({
                     owner: trader,
@@ -396,9 +413,6 @@ export function MarketView({ address }: { address: string }) {
                   type="button"
                 >
                   {pending ? "Firmando…" : `${isBid ? "Comprar" : "Vender"} ${ticketSide}`}
-                </button>
-                <button className="pm-text" type="button" onClick={() => setIsBid((value) => !value)}>
-                  {isBid ? "Quiero vender" : "Quiero comprar"}
                 </button>
                 {!isBid && yesShares === 0n && noShares === 0n ? (
                   <button className="pm-text" type="button" disabled={pending || !trader} onClick={() => trader && buildIx(() => mintSetIx(trader, key, 100n))}>
@@ -449,7 +463,7 @@ function Level({
   onTake: () => void;
   onCancel: () => void;
 }) {
-  const fill = Math.max(8, Math.round((Number(order.sharesRemaining) / maxSize) * 100));
+  const fill = Math.min(100, Math.max(1, Math.round((Number(order.sharesRemaining) / maxSize) * 100)));
   const owned = mine === order.owner;
   return (
     <div className={`pm-level ${kind} ${flash ? "is-flash" : ""} ${owned ? "is-mine" : ""}`}>

@@ -21,6 +21,7 @@ type Row = {
   market: MarketAccount;
   bid: number;
   ask: number;
+  noBid: number;
   size: number;
   count: number;
 };
@@ -102,7 +103,7 @@ function Board() {
         at = Date.now() - index * 1500;
         seenAt.current.set(row.market.address, at);
       }
-      const { yes, no } = outcomePrices(row.bid, row.ask);
+      const { yes, no } = outcomePrices(row.bid, row.noBid);
       const price = yes !== null ? `Sí ${yes}¢` : no !== null ? `No ${no}¢` : "Sin precio";
       return { id: `live-${row.market.address}`, at, text: `${price} · ${clip(row.market.question)}` };
     });
@@ -148,7 +149,7 @@ function Board() {
 }
 
 function Featured({ row, samples }: { row: Row; samples: number[] }) {
-  const { yes, no } = outcomePrices(row.bid, row.ask);
+  const { yes, no } = outcomePrices(row.bid, row.noBid);
   const face = faceFor(row.market.question);
   const href = `/market/${row.market.address}`;
   return (
@@ -186,7 +187,7 @@ function Featured({ row, samples }: { row: Row; samples: number[] }) {
 }
 
 function MarketCard({ row, samples }: { row: Row; samples: number[] }) {
-  const { yes, no } = outcomePrices(row.bid, row.ask);
+  const { yes, no } = outcomePrices(row.bid, row.noBid);
   const face = faceFor(row.market.question);
   return (
     <Link className="market-card" href={`/market/${row.market.address}`}>
@@ -224,13 +225,16 @@ function rank(markets: MarketAccount[], orders: OrderAccount[]): Row[] {
     .map((market) => {
       const book = orders.filter((order) => order.market === market.address);
       const yes = book.filter((order) => order.side === 1);
+      const no = book.filter((order) => order.side === 2);
       const bids = yes.filter((order) => order.isBid).map((order) => order.priceCents);
       const asks = yes.filter((order) => !order.isBid).map((order) => order.priceCents);
+      const noBids = no.filter((order) => order.isBid).map((order) => order.priceCents);
       const size = book.reduce((sum, order) => sum + Number(order.sharesRemaining), 0);
       return {
         market,
         bid: bids.length ? Math.max(...bids) : 0,
         ask: asks.length ? Math.min(...asks) : 0,
+        noBid: noBids.length ? Math.max(...noBids) : 0,
         size,
         count: book.length,
       };
@@ -238,10 +242,11 @@ function rank(markets: MarketAccount[], orders: OrderAccount[]): Row[] {
     .sort((a, b) => b.size - a.size || b.count - a.count || a.market.question.localeCompare(b.market.question, "es"));
 }
 
-function outcomePrices(bid: number, ask: number): { yes: number | null; no: number | null } {
-  if (bid > 0) return { yes: bid, no: Math.max(0, 100 - bid) };
-  if (ask > 0) return { yes: null, no: ask };
-  return { yes: null, no: null };
+function outcomePrices(yesBid: number, noBid: number): { yes: number | null; no: number | null } {
+  return {
+    yes: yesBid > 0 ? yesBid : null,
+    no: noBid > 0 ? noBid : null,
+  };
 }
 
 function centsLabel(value: number | null): string {

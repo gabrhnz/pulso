@@ -1,10 +1,10 @@
 import type { OrderAccount } from "@/lib/pulso";
 
-export function PriceChart({ samples, label }: { samples: number[]; label: string }) {
+export function PriceChart({ samples, label, markBook = false }: { samples: number[]; label: string; markBook?: boolean }) {
   const width = 640;
-  const height = 160;
+  const height = markBook ? 300 : 160;
   const padX = 8;
-  const padY = 16;
+  const padY = markBook ? 26 : 16;
   const series = samples.length > 0 ? samples : [];
   if (series.length === 0) {
     return <p className="note">El gráfico espera la primera lectura del libro.</p>;
@@ -21,6 +21,8 @@ export function PriceChart({ samples, label }: { samples: number[]; label: strin
   const first = coords[0];
   const baseline = height - padY;
   const area = `${line} L ${last[0].toFixed(1)} ${baseline} L ${first[0].toFixed(1)} ${baseline} Z`;
+  const priceY = last[1];
+  const labelY = priceY < 36 ? priceY + 16 : priceY - 8;
   return (
     <figure className="spark">
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
@@ -29,8 +31,17 @@ export function PriceChart({ samples, label }: { samples: number[]; label: strin
           return <line key={mark} x1={padX} x2={width - padX} y1={y} y2={y} stroke="#2a3140" strokeDasharray="3 6" />;
         })}
         <path d={area} fill="rgba(61, 204, 122, 0.16)" />
-        <path d={line} fill="none" stroke="#3dcc7a" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={last[0]} cy={last[1]} r="4.5" fill="#3dcc7a" />
+        {markBook ? (
+          <>
+            <line x1={padX} x2={width - padX} y1={priceY} y2={priceY} stroke="#9aa8bb" strokeDasharray="5 4" strokeWidth="1.25" />
+            <rect x={padX} y={labelY - 12} width={126} height={16} fill="#161b22" />
+            <text x={padX + 4} y={labelY} fill="#d5dde8" fontSize="12" fontFamily="ui-sans-serif, system-ui, sans-serif">
+              precio del libro
+            </text>
+          </>
+        ) : null}
+        <path className="pulse-line" d={line} fill="none" stroke="#3dcc7a" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+        <circle className="pulse-dot" cx={last[0]} cy={last[1]} r="5" fill="#3dcc7a" />
       </svg>
       <figcaption>{label} · {series[series.length - 1]}¢</figcaption>
     </figure>

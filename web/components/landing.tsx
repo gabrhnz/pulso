@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { OpenOnboard } from "@/components/open-onboard";
 import { SiteFooter } from "@/components/site-footer";
 
 const markets = [
@@ -18,7 +19,7 @@ export function Landing() {
         </Link>
         <nav>
           <Link href="/mercados">Mercados</Link>
-          <Link href="/entrar">Entrar</Link>
+          <OpenOnboard className="land-link">Entrar</OpenOnboard>
         </nav>
         <Link className="land-cta" href="/mercados">Abrir mercados</Link>
       </header>
@@ -34,7 +35,7 @@ export function Landing() {
         </p>
         <div className="land-actions">
           <Link className="land-cta" href="/mercados">Ver los mercados</Link>
-          <Link className="land-ghost" href="/entrar">Crear usuario</Link>
+          <OpenOnboard className="land-ghost">Crear usuario</OpenOnboard>
         </div>
       </section>
       <section className="land-grid">
@@ -56,8 +57,8 @@ export function Landing() {
           <p>Las órdenes viven en el programa. Comprar y vender no es un formulario vacío.</p>
         </article>
         <article>
-          <h2>Resolución con fuente</h2>
-          <p>NFL, LaLiga, Coinbase o el Congreso. Sin esa fuente, el mercado no tiene base.</p>
+          <h2>Resolución a mano</h2>
+          <p>La fuente está escrita en la ficha. El administrador marca el resultado. El programa no lo comprueba.</p>
         </article>
         <article>
           <h2>Cuenta social</h2>

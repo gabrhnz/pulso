@@ -1,59 +1,60 @@
 # Pulso
 
-Prediction market on Solana with a limit order book.
+## What it is
 
-A proposal does not open a market. An admin lists it in a second transaction. Traders then mint yes/no pairs and rest bids and asks. One winning share pays 0.001 SOL.
+Pulso is a binary prediction market on Solana devnet. A question has two outcomes and a limit order book.
 
-Supabase stores optional descriptions and the activity feed. The book, the question, and the payout live on the program.
+`propose` stores a proposal. It does not create a market. `list_market` is admin-only and is what creates the market and the book. Traders mint a yes/no set, rest a limit order with `place_order`, and fill one resting order they select with `take_order`. `take_order` is not an automatic matcher.
 
-## Program
-
-| Cluster | Address |
-| --- | --- |
-| Devnet | `4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x` |
-
-Explorer: https://explorer.solana.com/address/4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x?cluster=devnet
-
-Live demo: https://pulso-mu-tawny.vercel.app
+One winning share pays 0.001 SOL from the collateral locked when the set was minted.
 
 Instructions: `propose`, `list_market`, `mint_set`, `place_order`, `take_order`, `cancel_order`, `resolve`, `redeem`.
 
-`propose` only stores a review item. `list_market` is admin-only and is what creates the order book.
+## Program address
+
+Devnet: `4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x`
+
+Explorer: https://explorer.solana.com/address/4XqKPyvd6Jy3nF9ovcBvRV9x32rMsnQnNg6nvSzsuq9x?cluster=devnet
+
+Live app: https://pulso-mu-tawny.vercel.app
+
+Repo: https://github.com/gabrhnz/pulso
+
+## What a judge should click
+
+On the live app, in this order. Devnet can be slow. Signing is optional.
+
+1. `/` — landing. Click **Ver los mercados**.
+2. `/mercados` — board. Open any listed market.
+3. `/market/[address]` — two outcomes, **Resolución**, **Fuente**, **Libro**, and **Tomar** on a resting order that is not yours. The ticket is **Precio (¢)**, **Tamaño**, and **Comprar** (or **Vender**).
+4. Footer **Proponer un mercado** (`/proponer`). **Enviar propuesta** only files a proposal. **Listar** is the admin action that opens the book.
+5. Footer **Reglas** (`/reglas`), then **Disputas** (`/disputas`).
+6. **Entrar** (`/entrar`), then footer **Tu cuenta** (`/cuenta`): address, **Posiciones**, and **Órdenes abiertas**.
+
+**Resolver sí** and **Resolver no** appear only for the admin, and only after the market has closed. **Cobrar** appears after a result is set. A normal visit will not show them.
+
+## What is deliberately not claimed
+
+- `propose` does not create a market. `list_market` is admin-only.
+- `resolve` is admin-only, only after the close time, and only once.
+- There is no Pyth, Switchboard, or UMA. The source text on each market is a rule the admin is supposed to follow. The program does not read it.
+- `take_order` fills a resting order the user selects. It is not an automatic matcher.
+- One winning share pays 0.001 SOL from collateral. Winners do not split a prize pool.
+- `/disputas` explains a disagreement. The program has no dispute instruction, and a resolve cannot be undone.
+- Devnet only. No audit.
 
 ## Setup
 
-Requirements: Rust, Solana CLI 3.x, Anchor CLI 1.0+, Node 22 or Bun.
+Program tests use localnet. They do not touch the devnet deployment above.
 
 ```bash
-anchor build
-anchor test
+anchor build && anchor test
 ```
 
-Deploy the already-built program:
+Web app, from `web/`:
 
 ```bash
-solana program deploy target/deploy/pulso.so \
-  --program-id target/deploy/pulso-keypair.json \
-  --url devnet
+bun install && bun run dev
 ```
 
-The web app:
-
-```bash
-cd web
-cp ../.env.example .env.local
-# fill NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY
-bun install
-bun run dev
-```
-
-Apply `supabase/schema.sql` in the Supabase SQL editor before creating markets. Switch the wallet to Devnet. Fund it from https://faucet.solana.com.
-
-## Demo
-
-1. Open the landing, then Mercados.
-2. Show a listed market, its two named outcomes, the resolution source, and the bid/ask book.
-3. Mint a yes/no pair, rest a limit order, and take the other side from a second wallet.
-4. After the close time, the admin resolves and the winner redeems.
-
-Keep the recording under three minutes. Script: `docs/demo-script.md`.
+Recording, under three minutes: `docs/demo-script.md`.
