@@ -1,27 +1,16 @@
 "use client";
 
-import { useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Shell, useBoard, type BoardCategory } from "@/components/shell";
 import { useWire, Wire, type WireItem } from "@/components/wire";
-import { faceFor, saveFace, type MarketCategory } from "@/lib/catalog";
-import { readDesk } from "@/lib/desk";
-import { closesIn, shortKey } from "@/lib/format";
+import { faceFor } from "@/lib/catalog";
+import { closesIn } from "@/lib/format";
 import {
-  PROGRAM_ID,
-  fetchAdmin,
   fetchMarkets,
   fetchOrders,
-  fetchProposals,
-  listMarketIx,
-  proposeIx,
-  sendIx,
-  sendKeypair,
   type MarketAccount,
   type OrderAccount,
-  type ProposalAccount,
 } from "@/lib/pulso";
 
 
@@ -43,44 +32,21 @@ export function Home() {
 }
 
 function Board() {
-  const wallet = useWallet();
   const wire = useWire();
   const { query, category } = useBoard();
   const seenAt = useRef(new Map<string, number>());
-  const [admin, setAdmin] = useState<string | null>(null);
-  const [deskOn, setDeskOn] = useState<string | null>(null);
   const [markets, setMarkets] = useState<MarketAccount[] | null>(null);
   const [orders, setOrders] = useState<OrderAccount[]>([]);
-  const [proposals, setProposals] = useState<ProposalAccount[]>([]);
   const [samples, setSamples] = useState<Record<string, number[]>>({});
-  const [question, setQuestion] = useState("");
-  const [yesName, setYesName] = useState("");
-  const [noName, setNoName] = useState("");
-  const [topic, setTopic] = useState<MarketCategory>("Deportes");
-  const [rule, setRule] = useState("");
-  const [source, setSource] = useState("");
-  const [minutes, setMinutes] = useState(120);
-  const [error, setError] = useState("");
   const [failed, setFailed] = useState(false);
-  const [pending, setPending] = useState(false);
 
   async function refresh() {
-    const [nextAdmin, nextMarkets, nextProposals] = await Promise.all([
-      fetchAdmin(),
-      fetchMarkets(),
-      fetchProposals(),
-    ]);
+    const nextMarkets = await fetchMarkets();
     const books = await Promise.all(nextMarkets.map((market) => fetchOrders(market.address)));
-    setAdmin(nextAdmin);
     setMarkets(nextMarkets);
-    setProposals(nextProposals.filter((item) => item.status === 0));
     setOrders(books.flat());
     setFailed(false);
   }
-
-  useEffect(() => {
-    setDeskOn(readDesk()?.publicKey.toBase58() ?? null);
-  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -149,72 +115,6 @@ function Board() {
     });
   }, [openRows]);
 
-  async function onPropose(event: FormEvent) {
-    event.preventDefault();
-    const desk = readDesk();
-    const signer = desk ?? wallet.publicKey;
-    if (!signer) {
-      setError("Crea una wallet en Tu cuenta, o conecta Phantom en Devnet.");
-      return;
-    }
-    const bytes = new TextEncoder().encode(question).length;
-    if (bytes < 8 || bytes > 140) {
-      setError("La pregunta tiene que medir entre 8 y 140 bytes.");
-      return;
-    }
-    if (yesName.trim().length < 2 || noName.trim().length < 2) {
-      setError("Cada opción necesita un nombre.");
-      return;
-    }
-    if (rule.trim().length < 12 || source.trim().length < 3) {
-      setError("Escribe la regla y la fuente con la que se resuelve.");
-      return;
-    }
-    setPending(true);
-    setError("");
-    try {
-      const closeUnix = Math.floor(Date.now() / 1000) + minutes * 60;
-      if (desk) await sendKeypair(desk, proposeIx(desk.publicKey, question, closeUnix));
-      else await sendIx(wallet, proposeIx(wallet.publicKey!, question, closeUnix));
-      saveFace(question, { category: topic, yes: yesName, no: noName, rule, source });
-      setQuestion("");
-      setYesName("");
-      setNoName("");
-      setRule("");
-      setSource("");
-      await refresh();
-    } catch (err) {
-      if (quietFailure(err)) {
-        setError("");
-        setFailed(true);
-      } else setError(message(err));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function list(proposal: string) {
-    const desk = readDesk();
-    const adminKey = desk?.publicKey.toBase58() ?? wallet.publicKey?.toBase58();
-    if (!admin || adminKey !== admin) return;
-    setPending(true);
-    setError("");
-    try {
-      const ix = listMarketIx(new PublicKey(adminKey), new PublicKey(proposal));
-      if (desk) await sendKeypair(desk, ix);
-      else await sendIx(wallet, ix);
-      await refresh();
-    } catch (err) {
-      if (quietFailure(err)) {
-        setError("");
-        setFailed(true);
-      } else setError(message(err));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  const isAdmin = !!admin && (deskOn ?? wallet.publicKey?.toBase58()) === admin;
   const featured = visible[0];
   const rest = visible.slice(1);
   const empty = markets !== null && visible.length === 0;
@@ -249,82 +149,6 @@ function Board() {
         </div>
         <div className="board-news">
           <Wire items={wire} fallback={headlines} loaded={markets !== null || failed} />
-        </div>
-        <div className="board-propose">
-          {error ? <p className="error">{error}</p> : null}
-          <div className="propose">
-            <form className="card" onSubmit={onPropose}>
-              <h2>Proponer</h2>
-              <p className="note">Queda en revisión. No abre sola.</p>
-              <label>
-                Pregunta
-                <input value={question} onChange={(event) => setQuestion(event.target.value)} required />
-              </label>
-              <div className="propose-row">
-                <label>
-                  Opción sí
-                  <input value={yesName} onChange={(event) => setYesName(event.target.value)} placeholder="Falcons" required />
-                </label>
-                <label>
-                  Opción no
-                  <input value={noName} onChange={(event) => setNoName(event.target.value)} placeholder="Vikings" required />
-                </label>
-              </div>
-              <label>
-                Categoría
-                <select value={topic} onChange={(event) => setTopic(event.target.value as MarketCategory)}>
-                  <option>Deportes</option>
-                  <option>Cripto</option>
-                  <option>Política</option>
-                </select>
-              </label>
-              <label>
-                Regla de resolución
-                <input value={rule} onChange={(event) => setRule(event.target.value)} placeholder="Sí si el marcador oficial da ganador a…" required />
-              </label>
-              <label>
-                Fuente
-                <input value={source} onChange={(event) => setSource(event.target.value)} placeholder="NFL.com" required />
-              </label>
-              <div className="propose-row">
-                <label>
-                  Minutos
-                  <input
-                    type="number"
-                    min={1}
-                    max={20000}
-                    value={minutes}
-                    onChange={(event) => setMinutes(Number(event.target.value))}
-                  />
-                </label>
-                <button className="btn lime" disabled={pending} type="submit">
-                  {pending ? "Enviando…" : "Enviar propuesta"}
-                </button>
-              </div>
-              <p className="note">Programa {shortKey(PROGRAM_ID.toBase58())}</p>
-            </form>
-            <section className="card">
-              <h2>En revisión</h2>
-              {proposals.length === 0 ? <p className="note">No hay propuestas nuevas.</p> : null}
-              <div className="proposal-list">
-                {proposals.map((proposal) => (
-                  <div className="proposal" key={proposal.address}>
-                    <div>
-                      <strong>{proposal.question}</strong>
-                      <p className="note">{shortKey(proposal.proposer)}</p>
-                    </div>
-                    {isAdmin ? (
-                      <button className="btn blue" disabled={pending} onClick={() => list(proposal.address)} type="button">
-                        Listar
-                      </button>
-                    ) : (
-                      <span className="pill soft">en revisión</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
         </div>
       </div>
   );
@@ -475,18 +299,4 @@ function clip(question: string): string {
   return clean.length > 78 ? `${clean.slice(0, 76)}…` : clean;
 }
 
-function rateLimited(err: unknown): boolean {
-  const text = err instanceof Error ? err.message : String(err ?? "");
-  return text.includes("saturado") || /\b429\b/.test(text) || /rate limit/i.test(text) || /too many requests/i.test(text);
-}
 
-function quietFailure(err: unknown): boolean {
-  const text = err instanceof Error ? err.message : String(err ?? "");
-  return rateLimited(err) || /json-?rpc/i.test(text) || text.includes("No se pudo leer devnet");
-}
-
-function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : "";
-  if (!text || quietFailure(err) || text.length > 180) return "No se pudo completar.";
-  return text;
-}

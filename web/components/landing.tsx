@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SiteFooter } from "@/components/site-footer";
 
 const markets = [
   { href: "/market/HTcWUEpcMKxxo3mrjirpxxk2UsmdZNvw1w7VSH8GrHw4", image: "/markets/falcons.svg", kicker: "Deportes", title: "Falcons o Vikings", yes: "Falcons", no: "Vikings" },
@@ -21,8 +22,11 @@ export function Landing() {
         </nav>
         <Link className="land-cta" href="/mercados">Abrir mercados</Link>
       </header>
+      <div className="ticker" aria-hidden="true">
+        <p>Falcons · Madrid · BTC 95.000 · Feijóo · Saints · Taipéi · Falcons · Madrid · BTC 95.000 · Feijóo · Saints · Taipéi ·</p>
+      </div>
       <section className="land-hero">
-        <p className="kicker">Mercado de predicción en Solana</p>
+        <p className="kicker"><span className="logo-dot" /> Mercado de predicción en Solana</p>
         <h1>Opina con un libro, no con un botón.</h1>
         <p>
           Cada pregunta tiene dos opciones, un libro de compras y ventas, y una fuente pública
@@ -60,6 +64,7 @@ export function Landing() {
           <p>Nombre, wallet y X, Instagram y TikTok antes de operar.</p>
         </article>
       </section>
+      <SiteFooter />
     </div>
   );
 }

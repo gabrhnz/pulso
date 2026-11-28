@@ -103,8 +103,53 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .land-card p, .land-points p { color: var(--muted); font-size: 13px; font-weight: 400; }
 .land-card h2, .land-points h2 { margin: 6px 0; font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
 .land-card div span { flex: 1; border-radius: 10px; padding: 8px; background: #10141b; font-size: 13px; }
+.site-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  width: min(1200px, calc(100% - 32px));
+  margin: 28px auto 0;
+  padding: 22px 0 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.site-footer strong { color: var(--ink); font-weight: 600; }
+.site-footer p { margin: 4px 0 0; font-size: 13px; }
+.site-footer nav { display: flex; gap: 16px; align-items: center; }
+.site-footer a:hover { color: var(--ink); }
+.ticker { overflow: hidden; margin-top: 28px; border-block: 1px solid var(--line); }
+.ticker p {
+  margin: 0;
+  padding: 10px 0;
+  white-space: nowrap;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+.land-card, .market-card, .featured, .land-points article { transition: transform 0.25s ease, border-color 0.25s ease; }
+.land-card:hover, .market-card:hover { transform: translateY(-4px); }
+.logo-dot { animation: blink 2.4s ease-in-out infinite; }
+.land-hero, .rise { animation: rise 0.55s ease both; }
+.land-card:nth-child(2) { animation-delay: 0.06s; }
+.land-card:nth-child(3) { animation-delay: 0.12s; }
+.land-card:nth-child(4) { animation-delay: 0.18s; }
+.market-grid .market-card:nth-child(1) { animation: rise 0.5s ease both; }
+.market-grid .market-card:nth-child(2) { animation: rise 0.5s 0.06s ease both; }
+.market-grid .market-card:nth-child(3) { animation: rise 0.5s 0.12s ease both; }
+.market-grid .market-card:nth-child(4) { animation: rise 0.5s 0.18s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ticker p { animation: marquee 22s linear infinite; }
+}
+@keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) {
+  .land-hero, .rise, .land-card, .market-card, .logo-dot, .ticker p { animation: none; }
+}
 @media (max-width: 800px) {
-  .land-grid, .land-points { grid-template-columns: 1fr; }
+  .land-grid, .land-points, .site-footer { grid-template-columns: 1fr; }
+  .site-footer { flex-direction: column; }
   .land-nav nav { display: none; }
 }
 .top-links a[aria-current="page"] { color: var(--ink); }
@@ -193,9 +238,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .board {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  grid-template-areas:
-    "main news"
-    "propose news";
+  grid-template-areas: "main news";
   gap: 16px;
   align-items: start;
 }
@@ -567,7 +610,7 @@ input:-webkit-autofill {
 
 @media (max-width: 900px) {
   .frame.has-rail, .board, .book-wrap { grid-template-columns: 1fr; }
-  .board { grid-template-areas: "main" "news" "propose"; }
+  .board { grid-template-areas: "main" "news"; }
   .rail, .wire { position: static; max-height: none; }
 }
 @media (max-width: 800px) {

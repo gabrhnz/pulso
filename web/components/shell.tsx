@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SiteFooter } from "@/components/site-footer";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { readDesk, signOutDesk } from "@/lib/desk";
@@ -151,6 +152,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
           <div className="stage">{children}</div>
           {rail ? <aside className="rail">{rail}</aside> : null}
         </div>
+        <SiteFooter />
       </div>
     </BoardContext.Provider>
   );
