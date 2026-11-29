@@ -58,7 +58,7 @@ export function Shell({ children, rail }: { children: ReactNode; rail?: ReactNod
     pull();
     window.addEventListener("focus", pull);
     window.addEventListener("pulso-desk", pull);
-    const timer = window.setInterval(pull, 2000);
+    const timer = window.setInterval(pull, 10_000);
     return () => {
       window.removeEventListener("focus", pull);
       window.removeEventListener("pulso-desk", pull);

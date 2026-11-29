@@ -792,17 +792,60 @@ export async function fetchProposals(): Promise<ProposalAccount[]> {
   return (await loadSnapshot()).proposals.slice();
 }
 
+const ORDER_SIZE = 108;
+
+function syncMarketBoard(market: string, orders: OrderAccount[]): void {
+  if (!boardSnapshot || usingFallback) return;
+  boardSnapshot = {
+    ...boardSnapshot,
+    orders: [
+      ...boardSnapshot.orders.filter((order) => order.market !== market),
+      ...orders,
+    ],
+  };
+}
+
+export function invalidateBoard(): void {
+  lastBoardReadAt = 0;
+}
+
+async function readMarketOrders(market: string): Promise<OrderAccount[]> {
+  const rows = await withBackoff(() =>
+    connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [
+        { dataSize: ORDER_SIZE },
+        { memcmp: { offset: 8, bytes: market } },
+      ],
+    }),
+  );
+  const orders: OrderAccount[] = [];
+  for (const row of rows) {
+    const data = row.account.data;
+    if (!hasDisc(data, ORDER_DISC)) continue;
+    const order = decodeOrder(row.pubkey, data);
+    if (order.sharesRemaining > 0n && order.market === market) orders.push(order);
+  }
+  return orders;
+}
+
 async function scanOrders(market: string, extraOwner?: PublicKey | null): Promise<OrderAccount[]> {
   const key = new PublicKey(market);
   const info = await withBackoff(() => connection.getAccountInfo(key));
   if (!info || !info.owner.equals(PROGRAM_ID)) return [];
   const decoded = decodeMarket(key, info.data);
   const owners = BOOK_MAKERS.filter((owner, index, all) => all.findIndex((item) => item.equals(owner)) === index);
+  if (boardSnapshot && !usingFallback) {
+    for (const order of boardSnapshot.orders) {
+      if (order.market !== market) continue;
+      const owner = new PublicKey(order.owner);
+      if (!owners.some((item) => item.equals(owner))) owners.push(owner);
+    }
+  }
   if (extraOwner && !owners.some((owner) => owner.equals(extraOwner))) owners.push(extraOwner);
-  const ceiling = decoded.nextOrderId > 64n ? 64n : decoded.nextOrderId;
+  const startId = decoded.nextOrderId > 64n ? decoded.nextOrderId - 64n : 0n;
   const pubs: PublicKey[] = [];
   for (const owner of owners) {
-    for (let id = 0n; id < ceiling; id += 1n) pubs.push(orderPda(key, owner, id));
+    for (let id = startId; id < decoded.nextOrderId; id += 1n) pubs.push(orderPda(key, owner, id));
   }
   const orders: OrderAccount[] = [];
   for (let offset = 0; offset < pubs.length; offset += 100) {
@@ -824,20 +867,60 @@ export async function fetchOrders(market: string, extraOwner?: PublicKey | null)
     if (live.length > 0 || board.markets.some((item) => item.address === market)) return live;
   }
   try {
-    return await scanOrders(market, extraOwner);
+    return await readBook(market, extraOwner);
   } catch {
     return [];
   }
 }
 
-export async function fetchMarket(address: string): Promise<MarketAccount | null> {
+/** Orders for the open market. Queries all market order accounts directly, falling back to PDA scanning if rate-limited. */
+export async function readBook(market: string, extraOwner?: PublicKey | null): Promise<OrderAccount[]> {
+  try {
+    const live = await readMarketOrders(market);
+    syncMarketBoard(market, live);
+    return live;
+  } catch {
+    const scanned = await scanOrders(market, extraOwner);
+    const cached =
+      boardSnapshot && !usingFallback ? boardSnapshot.orders.filter((order) => order.market === market) : [];
+    const known = new Set(BOOK_MAKERS.map((owner) => owner.toBase58()));
+    if (extraOwner) known.add(extraOwner.toBase58());
+    const merged = new Map<string, OrderAccount>();
+    for (const order of cached) {
+      if (!known.has(order.owner)) merged.set(order.address, order);
+    }
+    for (const order of scanned) merged.set(order.address, order);
+    const next = [...merged.values()];
+    syncMarketBoard(market, next);
+    return next;
+  }
+}
+
+export async function fetchOrder(address: PublicKey): Promise<OrderAccount | null> {
+  try {
+    const info = await readAccount(address);
+    if (!info || !info.owner.equals(PROGRAM_ID) || !hasDisc(info.data, ORDER_DISC)) return null;
+    const order = decodeOrder(address, info.data);
+    return order.sharesRemaining > 0n ? order : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLiveMarket(address: string): Promise<MarketAccount | null> {
   try {
     const key = new PublicKey(address);
     const info = await readAccount(key);
     if (info && info.owner.equals(PROGRAM_ID)) return decodeMarket(key, info.data);
   } catch {
-    // Same 429 path as the board scan. Do not throw the JSON-RPC body.
+    // Caller falls back to the currently loaded live market state instead of static fallback.
   }
+  return null;
+}
+
+export async function fetchMarket(address: string): Promise<MarketAccount | null> {
+  const live = await fetchLiveMarket(address);
+  if (live) return live;
   if (!usingFallback) {
     const cached = boardSnapshot?.markets.find((market) => market.address === address);
     if (cached) return { ...cached };
@@ -851,16 +934,21 @@ export function watchOrders(
   extraOwner?: PublicKey | null,
 ): () => void {
   let stopped = false;
+  let inflight = false;
   const pull = () => {
-    if (stopped) return;
-    fetchOrders(market, extraOwner)
+    if (stopped || inflight) return;
+    inflight = true;
+    readBook(market, extraOwner)
       .then((orders) => {
         if (!stopped) onOrders(orders);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        inflight = false;
+      });
   };
   pull();
-  const timer = setInterval(pull, READ_INTERVAL_MS);
+  const timer = setInterval(pull, 8_000);
   return () => {
     stopped = true;
     clearInterval(timer);

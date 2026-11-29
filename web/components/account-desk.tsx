@@ -1,5 +1,6 @@
 "use client";
 
+import { useWallet } from "@solana/wallet-adapter-react";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "@/components/shell";
@@ -21,6 +22,7 @@ const SLOW = "Devnet está lento. Reintentando.";
 type Held = { address: string; question: string; yes: bigint; no: bigint };
 
 export function AccountDesk() {
+  const wallet = useWallet();
   const wire = useWire();
   const [address, setAddress] = useState<string | null>(null);
   const [balance, setBalance] = useState<bigint | null>(null);
@@ -45,7 +47,7 @@ export function AccountDesk() {
     }
     try {
       const markets = await fetchMarkets();
-      const books = await Promise.all(markets.map((market) => fetchOrders(market.address)));
+      const books = await Promise.all(markets.map((market) => fetchOrders(market.address, key)));
       setOrders(books.flat().filter((order) => order.owner === pubkey));
       const held: Held[] = [];
       for (const market of markets) {
@@ -80,15 +82,15 @@ export function AccountDesk() {
 
   useEffect(() => {
     const desk = readDesk();
-    if (!desk) return;
-    const pubkey = desk.publicKey.toBase58();
+    const pubkey = wallet.publicKey?.toBase58() ?? desk?.publicKey.toBase58() ?? null;
     setAddress(pubkey);
+    if (!pubkey) return;
     load(pubkey).catch((err: unknown) => setBookError(message(err)));
     const timer = window.setInterval(() => {
       load(pubkey).catch(() => undefined);
-    }, 8000);
+    }, 10_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [wallet.publicKey]);
 
   useEffect(() => {
     if (!copied) return;

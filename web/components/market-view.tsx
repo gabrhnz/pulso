@@ -17,9 +17,13 @@ import {
   SIDE_YES,
   cancelOrderIx,
   fetchAdmin,
+  fetchLiveMarket,
   fetchMarket,
-  fetchOrders,
+  fetchOrder,
   fetchPosition,
+  invalidateBoard,
+  orderPda,
+  readBook,
   mintSetIx,
   placeOrderIx,
   quoteLamports,
@@ -57,7 +61,7 @@ function subscribeOrders(
   let stopped = false;
   const pull = () => {
     if (stopped) return;
-    fetchOrders(market, owner)
+    readBook(market, owner)
       .then((orders) => {
         if (!stopped) onOrders(orders);
       })
@@ -111,7 +115,7 @@ export function MarketView({ address }: { address: string }) {
       setAdmin(nextAdmin);
       const local = readDesk()?.publicKey ?? null;
       setDeskKey(local);
-      const owner = local ?? wallet.publicKey;
+      const owner = wallet.publicKey ?? local;
       if (owner && nextMarket) setPosition(await fetchPosition(address, owner));
       else setPosition(null);
       setBanner((prev) => (prev === SLOW ? "" : prev));
@@ -148,7 +152,7 @@ export function MarketView({ address }: { address: string }) {
     let flashTimer = 0;
     const stop = subscribeOrders(
       address,
-      wallet.publicKey,
+      wallet.publicKey ?? deskKey,
       (next) => {
         const changed = new Set<string>();
         for (const order of next) {
@@ -178,9 +182,12 @@ export function MarketView({ address }: { address: string }) {
       stop();
       window.clearTimeout(flashTimer);
     };
-  }, [address, wallet.publicKey]);
+  }, [address, wallet.publicKey, deskKey]);
 
-  async function run(instruction: TransactionInstruction | TransactionInstruction[]) {
+  async function run(
+    instruction: TransactionInstruction | TransactionInstruction[],
+    placed?: OrderAccount,
+  ) {
     const local = readDesk();
     if (!local && (!wallet.publicKey || !wallet.sendTransaction)) return;
     if (!market) return;
@@ -189,7 +196,39 @@ export function MarketView({ address }: { address: string }) {
     try {
       if (wallet.publicKey) await sendIx(wallet, instruction);
       else if (local) await sendKeypair(local, instruction);
-      await refreshAccount();
+      invalidateBoard();
+      window.dispatchEvent(new Event("pulso-desk"));
+
+      if (placed) {
+        setOrders((prev) => {
+          const list = prev ?? [];
+          return list.some((item) => item.address === placed.address)
+            ? list.map((item) => (item.address === placed.address ? placed : item))
+            : [...list, placed];
+        });
+      }
+
+      try {
+        await refreshAccount();
+      } catch {
+        // Transaction already confirmed; periodic refresh will catch up.
+      }
+
+      const owner = wallet.publicKey ?? local?.publicKey ?? null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const next = await readBook(address, owner);
+          if (placed && !next.some((item) => item.address === placed.address)) {
+            const direct = await fetchOrder(new PublicKey(placed.address));
+            next.push(direct ?? placed);
+          }
+          setOrders(next);
+          if (!placed || next.some((item) => item.address === placed.address)) break;
+        } catch {
+          // Keep optimistic/existing book if post-tx read hits rate limit.
+        }
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 900));
+      }
     } catch (err) {
       setTradeError(message(err));
     } finally {
@@ -197,11 +236,51 @@ export function MarketView({ address }: { address: string }) {
     }
   }
 
-  function buildIx(make: () => TransactionInstruction | TransactionInstruction[]) {
+  function buildIx(
+    make: () => TransactionInstruction | TransactionInstruction[],
+    placed?: OrderAccount,
+  ) {
     try {
-      void run(make());
+      void run(make(), placed);
     } catch (err) {
       setTradeError(message(err));
+    }
+  }
+
+  async function submitLimit(trader: PublicKey) {
+    if (!market || pending) return;
+    setPending(true);
+    setTradeError("");
+    try {
+      const live = await fetchLiveMarket(address);
+      const orderId = live?.nextOrderId ?? market.nextOrderId;
+      const limitPrice = Math.floor(price);
+      const orderAddress = orderPda(key, trader, orderId).toBase58();
+      const placed: OrderAccount = {
+        address: orderAddress,
+        market: address,
+        owner: trader.toBase58(),
+        orderId,
+        side,
+        isBid,
+        priceCents: limitPrice,
+        sharesRemaining: shareCount,
+      };
+      await run(
+        placeOrderIx({
+          owner: trader,
+          market: key,
+          orderId,
+          side,
+          isBid,
+          priceCents: limitPrice,
+          shares: shareCount,
+        }),
+        placed,
+      );
+    } catch (err) {
+      setTradeError(message(err));
+      setPending(false);
     }
   }
 
@@ -445,15 +524,7 @@ export function MarketView({ address }: { address: string }) {
                       }));
                       return;
                     }
-                    buildIx(() => placeOrderIx({
-                      owner: trader,
-                      market: key,
-                      orderId: market.nextOrderId,
-                      side,
-                      isBid,
-                      priceCents: Math.floor(price),
-                      shares: shareCount,
-                    }));
+                    void submitLimit(trader);
                   }}
                   type="button"
                 >
