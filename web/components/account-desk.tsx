@@ -1,20 +1,26 @@
 "use client";
 
 import { useWallet } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Shell } from "@/components/shell";
 import { useWire, Wire } from "@/components/wire";
-import { createDesk, readDesk } from "@/lib/desk";
-import { sol } from "@/lib/format";
+import { readDesk } from "@/lib/desk";
+import { shortKey, sol } from "@/lib/format";
 import { readProfile, type Profile } from "@/lib/profile";
 import {
+  cancelOrderIx,
   connection,
   fetchMarkets,
-  fetchOrders,
-  fetchPosition,
+  fetchOwnerOrders,
+  fetchOwnerPositions,
+  invalidateBoard,
+  sendIx,
+  sendKeypair,
   type OrderAccount,
 } from "@/lib/pulso";
+import { formatUsdc, readUsdcBalance } from "@/lib/usdc";
 import "./market.css";
 
 const SLOW = "Devnet está lento. Reintentando.";
@@ -26,42 +32,49 @@ export function AccountDesk() {
   const wire = useWire();
   const [address, setAddress] = useState<string | null>(null);
   const [balance, setBalance] = useState<bigint | null>(null);
+  const [usdc, setUsdc] = useState<bigint | null>(null);
   const [balanceStatus, setBalanceStatus] = useState<"loading" | "ready" | "error">("loading");
   const [orders, setOrders] = useState<OrderAccount[]>([]);
+  const [questions, setQuestions] = useState<Record<string, string>>({});
   const [positions, setPositions] = useState<Held[]>([]);
   const [bookError, setBookError] = useState("");
+  const [cancelError, setCancelError] = useState("");
+  const [canceling, setCanceling] = useState<string | null>(null);
   const [booksReady, setBooksReady] = useState(false);
   const [copied, setCopied] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [profileReady, setProfileReady] = useState(false);
 
   async function load(pubkey: string) {
-    const { PublicKey } = await import("@solana/web3.js");
     const key = new PublicKey(pubkey);
     try {
-      const lamports = await connection.getBalance(key);
+      const [lamports, usdcBalance] = await Promise.all([
+        connection.getBalance(key),
+        readUsdcBalance(key),
+      ]);
       setBalance(BigInt(lamports));
+      setUsdc(usdcBalance);
       setBalanceStatus("ready");
     } catch {
       setBalanceStatus((status) => (status === "ready" ? "ready" : "error"));
     }
     try {
-      const markets = await fetchMarkets();
-      const books = await Promise.all(markets.map((market) => fetchOrders(market.address, key)));
-      setOrders(books.flat().filter((order) => order.owner === pubkey));
-      const held: Held[] = [];
-      for (const market of markets) {
-        const position = await fetchPosition(market.address, key);
-        if (position && (position.yesShares > 0n || position.noShares > 0n)) {
-          held.push({
-            address: market.address,
-            question: market.question,
-            yes: position.yesShares,
-            no: position.noShares,
-          });
-        }
-      }
-      setPositions(held);
+      const [markets, ownerOrders, ownerPositions] = await Promise.all([
+        fetchMarkets(),
+        fetchOwnerOrders(key),
+        fetchOwnerPositions(key),
+      ]);
+      const map: Record<string, string> = {};
+      for (const market of markets) map[market.address] = market.question;
+      setQuestions(map);
+      setOrders(ownerOrders);
+      setPositions(
+        ownerPositions.map((position) => ({
+          address: position.market,
+          question: map[position.market] ?? shortKey(position.market),
+          yes: position.yesShares,
+          no: position.noShares,
+        })),
+      );
       setBookError("");
     } catch (err) {
       setBookError(message(err));
@@ -71,25 +84,36 @@ export function AccountDesk() {
   }
 
   useEffect(() => {
-    const pull = () => {
-      setProfile(readProfile());
-      setProfileReady(true);
-    };
+    const pull = () => setProfile(readProfile());
     pull();
     window.addEventListener("focus", pull);
     return () => window.removeEventListener("focus", pull);
   }, []);
 
   useEffect(() => {
-    const desk = readDesk();
-    const pubkey = wallet.publicKey?.toBase58() ?? desk?.publicKey.toBase58() ?? null;
-    setAddress(pubkey);
-    if (!pubkey) return;
-    load(pubkey).catch((err: unknown) => setBookError(message(err)));
+    const sync = () => {
+      const desk = readDesk();
+      const pubkey = wallet.publicKey?.toBase58() ?? desk?.publicKey.toBase58() ?? null;
+      setAddress(pubkey);
+      if (!pubkey) {
+        setOrders([]);
+        setPositions([]);
+        setBooksReady(false);
+        return;
+      }
+      load(pubkey).catch((err: unknown) => setBookError(message(err)));
+    };
+    sync();
+    window.addEventListener("pulso-desk", sync);
     const timer = window.setInterval(() => {
-      load(pubkey).catch(() => undefined);
+      const desk = readDesk();
+      const pubkey = wallet.publicKey?.toBase58() ?? desk?.publicKey.toBase58() ?? null;
+      if (pubkey) load(pubkey).catch(() => undefined);
     }, 10_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.removeEventListener("pulso-desk", sync);
+      window.clearInterval(timer);
+    };
   }, [wallet.publicKey]);
 
   useEffect(() => {
@@ -98,17 +122,25 @@ export function AccountDesk() {
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  function onCreate() {
-    const desk = createDesk();
-    const pubkey = desk.publicKey.toBase58();
-    setAddress(pubkey);
-    setBalance(0n);
-    setBalanceStatus("ready");
-    setOrders([]);
-    setPositions([]);
-    setBookError("");
-    setBooksReady(true);
-    load(pubkey).catch((err: unknown) => setBookError(message(err)));
+  async function onCancel(order: OrderAccount) {
+    const local = readDesk();
+    const owner = wallet.publicKey ?? local?.publicKey ?? null;
+    if (!owner) return;
+    setCanceling(order.address);
+    setCancelError("");
+    try {
+      const ixs = cancelOrderIx(owner, new PublicKey(order.market), new PublicKey(order.address));
+      if (wallet.publicKey) await sendIx(wallet, ixs);
+      else if (local) await sendKeypair(local, ixs);
+      invalidateBoard();
+      window.dispatchEvent(new Event("pulso-desk"));
+      setOrders((prev) => prev.filter((item) => item.address !== order.address));
+      load(owner.toBase58()).catch(() => undefined);
+    } catch (err) {
+      setCancelError(message(err));
+    } finally {
+      setCanceling(null);
+    }
   }
 
   async function copy() {
@@ -123,7 +155,7 @@ export function AccountDesk() {
 
   const balanceText =
     balanceStatus === "ready" && balance !== null
-      ? `${sol(balance)} SOL`
+      ? `${usdc !== null ? `${formatUsdc(usdc)} USDC · ` : ""}${sol(balance)} SOL`
       : balanceStatus === "error"
         ? "saldo no disponible"
         : "Cargando…";
@@ -132,7 +164,7 @@ export function AccountDesk() {
     <Shell rail={<Wire items={wire} />}>
       <div className="pm pm-account">
         <header>
-          <h1 className="pm-title">Tu cuenta</h1>
+          <h1 className="pm-title">Mis apuestas</h1>
         </header>
         {profile ? (
           <section className="pm-card">
@@ -155,21 +187,22 @@ export function AccountDesk() {
               </a>
             </p>
           </section>
-        ) : profileReady ? (
-          <section className="pm-card">
-            <Link
-              className="pm-btn pm-btn-yes pm-create"
-              href="/entrar"
-              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}
-            >
-              Entrar
-            </Link>
-          </section>
         ) : null}
         {!address ? (
-          <button className="pm-btn pm-btn-yes pm-create" onClick={onCreate} type="button">
-            Crear wallet
-          </button>
+          wallet.connecting ? (
+            <p className="pm-note">Conectando wallet…</p>
+          ) : (
+            <section className="pm-card">
+              <p className="pm-note">Conecta tu wallet para ver tus posiciones y órdenes abiertas.</p>
+              <button
+                className="pm-btn pm-btn-yes pm-create"
+                onClick={() => window.dispatchEvent(new Event("pulso-onboard"))}
+                type="button"
+              >
+                Conectar wallet
+              </button>
+            </section>
+          )
         ) : (
           <>
             <section className="pm-card">
@@ -202,17 +235,27 @@ export function AccountDesk() {
             </section>
             <section>
               <h2 className="pm-section">Órdenes abiertas</h2>
+              {cancelError ? <p className="pm-error" style={{ marginTop: 8 }}>{cancelError}</p> : null}
               {!bookError && booksReady && orders.length === 0 ? (
                 <p className="pm-note" style={{ marginTop: 8 }}>Sin órdenes abiertas.</p>
               ) : null}
+              {!booksReady && !bookError ? <p className="pm-note" style={{ marginTop: 8 }}>Cargando…</p> : null}
               {orders.map((order) => (
                 <article className="pm-item" key={order.address}>
                   <Link href={`/market/${order.market}`}>
-                    {order.isBid ? "Compra" : "Venta"} {order.side === 1 ? "sí" : "no"}
+                    <strong>{questions[order.market] ?? shortKey(order.market)}</strong>
+                    <span className="pm-note" style={{ display: "block", marginTop: 2 }}>
+                      {order.isBid ? "Compra" : "Venta"} {order.side === 1 ? "sí" : "no"} · {order.priceCents}¢ · {order.sharesRemaining.toString()} contratos
+                    </span>
                   </Link>
-                  <span className="pm-address">
-                    {order.priceCents}¢ · {order.sharesRemaining.toString()}
-                  </span>
+                  <button
+                    className="pm-mini cancel"
+                    disabled={canceling !== null}
+                    onClick={() => void onCancel(order)}
+                    type="button"
+                  >
+                    {canceling === order.address ? "Cancelando…" : "Cancelar"}
+                  </button>
                 </article>
               ))}
             </section>

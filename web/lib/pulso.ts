@@ -90,6 +90,7 @@ const BOOK_MAKERS = [
 const MARKET_DISC = disc("account:Market");
 const PROPOSAL_DISC = disc("account:Proposal");
 const ORDER_DISC = disc("account:Order");
+const POSITION_DISC = disc("account:Position");
 
 export function questionHash(question: string): Uint8Array {
   return sha256(new TextEncoder().encode(question));
@@ -793,6 +794,53 @@ export async function fetchProposals(): Promise<ProposalAccount[]> {
 }
 
 const ORDER_SIZE = 108;
+const POSITION_SIZE = 89;
+
+export async function fetchOwnerOrders(owner: PublicKey): Promise<OrderAccount[]> {
+  const rows = await withBackoff(() =>
+    connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [
+        { dataSize: ORDER_SIZE },
+        { memcmp: { offset: 40, bytes: owner.toBase58() } },
+      ],
+    }),
+  );
+  const orders: OrderAccount[] = [];
+  for (const row of rows) {
+    const data = row.account.data;
+    if (!hasDisc(data, ORDER_DISC)) continue;
+    const order = decodeOrder(row.pubkey, data);
+    if (order.sharesRemaining > 0n) orders.push(order);
+  }
+  return orders;
+}
+
+export async function fetchOwnerPositions(
+  owner: PublicKey,
+): Promise<(PositionAccount & { market: string })[]> {
+  const rows = await withBackoff(() =>
+    connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [
+        { dataSize: POSITION_SIZE },
+        { memcmp: { offset: 40, bytes: owner.toBase58() } },
+      ],
+    }),
+  );
+  const positions: (PositionAccount & { market: string })[] = [];
+  for (const row of rows) {
+    const data = row.account.data;
+    if (!hasDisc(data, POSITION_DISC)) continue;
+    const yesShares = readU64(data, 8 + 32 + 32);
+    const noShares = readU64(data, 8 + 32 + 32 + 8);
+    if (yesShares === 0n && noShares === 0n) continue;
+    positions.push({
+      market: readPubkey(data, 8),
+      yesShares,
+      noShares,
+    });
+  }
+  return positions;
+}
 
 function syncMarketBoard(market: string, orders: OrderAccount[]): void {
   if (!boardSnapshot || usingFallback) return;
