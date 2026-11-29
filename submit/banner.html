@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0b0e14; color: #e8edf5; font-family: Outfit, sans-serif; }
+  body { display: grid; grid-template-columns: 1.15fr 0.85fr; align-items: center; padding: 0 96px; gap: 64px; }
+  .kicker { display: flex; align-items: center; gap: 14px; color: #8b97a8; font-size: 28px; letter-spacing: 0.08em; text-transform: uppercase; margin: 0 0 22px; }
+  .dot { width: 16px; height: 16px; border-radius: 99px; background: #1f8a4c; box-shadow: 0 0 0 8px rgba(31, 138, 76, 0.18); }
+  h1 { margin: 0; font-size: 108px; font-weight: 600; letter-spacing: -0.045em; line-height: 0.95; }
+  p.lead { margin: 28px 0 0; max-width: 16em; color: #8b97a8; font-size: 34px; font-weight: 400; line-height: 1.35; }
+  .card { background: #161b22; border: 1px solid #2a3140; border-radius: 28px; padding: 36px 36px 28px; }
+  .card h2 { margin: 0 0 22px; font-size: 28px; font-weight: 600; letter-spacing: -0.04em; }
+  svg { width: 100%; height: 220px; display: block; }
+  .book { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 22px; }
+  .book div { background: #0f131a; border-radius: 16px; padding: 16px 18px; }
+  .book span { display: block; color: #8b97a8; font-size: 18px; margin-bottom: 8px; }
+  .book b { font-size: 32px; font-weight: 600; letter-spacing: -0.03em; }
+  .yes { color: #3dbe74; }
+  .no { color: #e15b64; }
+</style>
+</head>
+<body>
+  <section>
+    <p class="kicker"><span class="dot"></span> Solana devnet · USDC</p>
+    <h1>Predice<br />el futuro.</h1>
+    <p class="lead">Libro de órdenes. Compra o venta, a mercado o con límite.</p>
+  </section>
+  <aside class="card">
+    <h2>pulso</h2>
+    <svg viewBox="0 0 640 220" fill="none" aria-hidden="true">
+      <path d="M8 150 C 70 150 90 150 120 118 C 150 86 170 86 200 132 C 230 178 250 150 290 112 C 330 74 360 96 400 128 C 440 160 470 70 510 92 C 548 112 580 148 632 148" stroke="#1f8a4c" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="510" cy="92" r="8" fill="#1f8a4c"/>
+    </svg>
+    <div class="book">
+      <div><span>Compra</span><b class="yes">Mercado</b></div>
+      <div><span>Venta</span><b class="no">Límite</b></div>
+    </div>
+  </aside>
+</body>
+</html>

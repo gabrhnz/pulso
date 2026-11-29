@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; width: 1024px; height: 1024px; overflow: hidden; background: #0b0e14; }
+  body { display: grid; place-items: center; font-family: Outfit, sans-serif; color: #e8edf5; }
+  .mark { display: flex; flex-direction: column; align-items: center; gap: 36px; }
+  .pulse { width: 168px; height: 168px; border-radius: 48px; background: #161b22; border: 1px solid #2a3140; display: grid; place-items: center; position: relative; }
+  .pulse i { width: 36px; height: 36px; border-radius: 99px; background: #1f8a4c; display: block; box-shadow: 0 0 0 18px rgba(31, 138, 76, 0.16); }
+  .word { font-size: 112px; font-weight: 600; letter-spacing: -0.05em; line-height: 1; }
+</style>
+</head>
+<body>
+  <div class="mark">
+    <div class="pulse" aria-hidden="true"><i></i></div>
+    <div class="word">pulso</div>
+  </div>
+</body>
+</html>
